@@ -43,8 +43,21 @@ class Tailnet:
         login = users[0].lower() if len(users) == 1 else ""
         origins = headers.getlist("origin")
         origin = ["https://" + self.host]
+        # Serve's Unix-socket proxy uses Host: localhost and supplies the external
+        # authority in X-Forwarded-Host. Never trust an arbitrary proxy or a chain.
+        hosts = headers.getlist("host")
+        forwarded = headers.getlist("x-forwarded-host")
+        valid = ([self.host], [self.host + ":443"])
+        if hosts == ["localhost"] and forwarded in valid:
+            scope = dict(scope)
+            scope["headers"] = [
+                (key, self.host.encode("ascii") if key == b"host" else value)
+                for key, value in scope["headers"]
+            ]
+            hosts = [self.host]
         if (
-            headers.getlist("host") not in ([self.host], [self.host + ":443"])
+            hosts not in valid
+            or (forwarded and forwarded not in valid)
             or (origins and origins != origin)
             or not self.bench.role(login)
             or (
