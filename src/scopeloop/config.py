@@ -42,7 +42,18 @@ class OscilloscopeConfig(BaseModel):
     address: str | None = None  # IP address for network devices
     connection: str | None = None  # sigrok connection string
     expected_serial: str | None = None
+    discovery_subnet: str | None = None
     probes: dict[str, ProbeConfig] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_discovery(self):
+        if self.discovery_subnet:
+            from scopeloop.network_discovery import discovery_network
+
+            discovery_network(self.discovery_subnet)
+            if not self.expected_serial or not self.expected_serial.strip():
+                raise ValueError("discovery_subnet requires expected_serial")
+        return self
 
 
 class LogicChannelConfig(BaseModel):

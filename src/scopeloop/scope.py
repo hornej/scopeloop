@@ -17,7 +17,12 @@ def create_scope_from_config(config: Config) -> SiglentSDS1000X:
         raise ScopeConfigError("No oscilloscope configured in scopeloop.yaml")
 
     address, port = _siglent_address_and_port(oscilloscope)
-    return SiglentSDS1000X(address, port=port, expected_serial=oscilloscope.expected_serial)
+    return SiglentSDS1000X(
+        address,
+        port=port,
+        expected_serial=oscilloscope.expected_serial,
+        discovery_subnet=oscilloscope.discovery_subnet,
+    )
 
 
 def parse_si_value(value: str | float | int) -> float:

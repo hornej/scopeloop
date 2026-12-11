@@ -1,0 +1,41 @@
+[Unit]
+Description=ScopeLoop shared bench
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+RequiresMountsFor=/srv/scopeloop
+
+[Service]
+Type=simple
+User=scopeloop
+Group=scopeloop
+WorkingDirectory=/srv/scopeloop/config
+EnvironmentFile=/etc/scopeloop/shared.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+Environment=SCOPELOOP_LOCK_DIR=/srv/scopeloop/shared/locks
+RuntimeDirectory=scopeloop
+RuntimeDirectoryMode=0700
+UMask=0007
+ExecStart=/srv/scopeloop/current/venv/bin/scopeloop-server --config /srv/scopeloop/config/scopeloop.yaml --data /srv/scopeloop/shared/state --socket /run/scopeloop/bench.sock --host ${BENCH_HOST} --owner ${BENCH_OWNER} --project ${BENCH_PROJECT} --model ${BENCH_MODEL}
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15min
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+ReadWritePaths=/srv/scopeloop/shared/state /srv/scopeloop/shared/locks
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

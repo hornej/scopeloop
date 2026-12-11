@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ScopeLoop · Bench</title>
+<link rel="stylesheet" href="/bench.css"><script src="/bench.js" defer></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<strong class="brand"><svg aria-hidden="true" width="37" height="28" viewBox="0 0 37 28"><path d="M1 15h7l4-12 6 22 5-16 4 6h9" fill="none" stroke="#5bf4c2" stroke-width="3" stroke-linejoin="round"/></svg>ScopeLoop <small id="version"></small></strong>
+<div class="bar"><span id="identity"></span><button id="access" hidden>Manage access</button></div>
+</div></header>
+<main class="wrap">
+<div class="bar title"><div><span class="eyebrow" id="host"></span><h1>Bench overview</h1></div>
+<div class="bar"><button id="copy">Copy MCP URL</button><button class="primary" id="new">New job ＋</button></div></div>
+<div id="notice" role="status"></div>
+<div class="bar"><h2>Instruments</h2><span id="health" role="status">Connecting…</span></div>
+<div id="instruments"></div>
+<p class="note">Availability shows ScopeLoop reservations. No instrument is probed on page load.</p>
+<section>
+<div class="bar"><h2>Jobs <span id="count"></span></h2>
+<select id="filter" aria-label="Filter jobs"><option value="all">Recent and active</option><option value="pending">Needs handoff</option><option value="mine">My jobs</option></select></div>
+<div class="panel"><div class="row labels"><span>Workflow</span><span>State</span><span>Requested by</span><span>Submitted</span><span></span></div><div id="jobs"></div></div>
+</section>
+<footer><span>Private via Tailscale</span><code id="endpoint"></code></footer>
+</main>
+<dialog id="modal"><div class="bar"><h2 id="title"></h2><button aria-label="Close" id="close">✕</button></div>
+<div id="content"></div><p id="error" role="alert"></p></dialog>
+</body></html>

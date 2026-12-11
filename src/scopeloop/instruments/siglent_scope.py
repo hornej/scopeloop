@@ -134,6 +134,7 @@ class SiglentSDS1000X(Instrument):
         port: int = 5025,
         timeout: float = 10.0,
         expected_serial: str | None = None,
+        discovery_subnet: str | None = None,
     ):
         """Initialize the oscilloscope driver.
 
@@ -143,6 +144,13 @@ class SiglentSDS1000X(Instrument):
             timeout: Command timeout in seconds.
         """
         self.expected_serial = expected_serial
+        self.discovery_subnet = discovery_subnet
+        if discovery_subnet:
+            from scopeloop.network_discovery import discovery_network
+
+            discovery_network(discovery_subnet)
+            if not expected_serial or not expected_serial.strip():
+                raise ValueError("discovery_subnet requires expected_serial")
         self.address = address
         self.port = port
         self.timeout = timeout
@@ -169,6 +177,22 @@ class SiglentSDS1000X(Instrument):
         if self._connected:
             return
 
+        try:
+            await self._connect_address()
+        except (OSError, TimeoutError, InstrumentError):
+            if not self.discovery_subnet:
+                raise
+            from scopeloop.network_discovery import resolve_serial
+
+            endpoint = await resolve_serial(self.discovery_subnet, self.expected_serial, self.port)
+            logger.info(
+                "Rediscovered configured scope %s at %s", self.expected_serial, endpoint.address
+            )
+            self.address = endpoint.address
+            # Recheck identity under the endpoint lease before permitting writes.
+            await self._connect_address()
+
+    async def _connect_address(self) -> None:
         logger.info(f"Connecting to Siglent scope at {self.address}:{self.port}")
 
         try:
@@ -186,7 +210,10 @@ class SiglentSDS1000X(Instrument):
 
             # Verify connection
             idn = await self._query("*IDN?")
-            if self.expected_serial and idn.split(",")[2].strip() != self.expected_serial:
+            fields = idn.split(",")
+            if self.expected_serial and (
+                len(fields) < 3 or fields[2].strip() != self.expected_serial
+            ):
                 raise InstrumentError("Scope serial does not match configured identity")
             logger.info(f"Connected to: {idn}")
 
@@ -245,7 +272,9 @@ class SiglentSDS1000X(Instrument):
             volts_per_div: Volts per division.
         """
         ch = self._normalize_channel(channel)
-        await self._write(f"{ch}:VDIV {volts_per_div}")
+        if volts_per_div <= 0:
+            raise ValueError("volts_per_div must be positive")
+        await self._set_numeric(f"{ch}:VDIV", volts_per_div, "V")
 
     @serialized
     async def get_channel_scale(self, channel: str) -> float:
@@ -263,7 +292,7 @@ class SiglentSDS1000X(Instrument):
             offset: Offset in volts.
         """
         ch = self._normalize_channel(channel)
-        await self._write(f"{ch}:OFST {offset}")
+        await self._set_numeric(f"{ch}:OFST", offset, "V")
 
     @serialized
     async def set_channel_coupling(self, channel: str, coupling: str) -> None:
@@ -302,7 +331,9 @@ class SiglentSDS1000X(Instrument):
         Args:
             seconds_per_div: Seconds per division.
         """
-        await self._write(f"TDIV {seconds_per_div}")
+        if seconds_per_div <= 0:
+            raise ValueError("seconds_per_div must be positive")
+        await self._set_numeric("TDIV", seconds_per_div, "S")
 
     @serialized
     async def get_timebase(self) -> float:
@@ -323,7 +354,20 @@ class SiglentSDS1000X(Instrument):
             source: Trigger source channel.
         """
         src = self._normalize_channel(source)
-        await self._write(f"{src}:TRLV {level}")
+        await self._set_numeric(f"{src}:TRLV", level, "V")
+
+    async def _set_numeric(self, command: str, value: float, unit: str) -> None:
+        """Serialize engineering notation, allow setup to settle, and verify readback."""
+        if not math.isfinite(value):
+            raise ValueError("Scope settings must be finite")
+        await self._write(f"{command} {value:.6E}{unit}")
+        await asyncio.sleep(0.25)
+        response = await self._query(f"{command}?")
+        actual = number(response, command)
+        if not math.isclose(actual, value, rel_tol=1e-5, abs_tol=1e-12):
+            raise InstrumentError(
+                f"Scope did not apply {command}: requested {value}{unit}, read back {response}"
+            )
 
     @serialized
     async def set_trigger_mode(self, mode: str) -> None:

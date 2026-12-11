@@ -319,6 +319,23 @@ scope_app = typer.Typer(help="Control the configured oscilloscope.")
 app.add_typer(scope_app, name="scope")
 
 
+@app.command("discover-instruments")
+def discover_instruments(
+    subnet: Annotated[str, typer.Argument(help="Explicit IPv4 LAN subnet, /24 or smaller.")],
+    port: Annotated[int, typer.Option("--port")] = 5025,
+    timeout: Annotated[float, typer.Option("--timeout")] = 0.6,
+) -> None:
+    """Find DHCP-addressed SCPI instruments with read-only identity queries."""
+    from scopeloop.network_discovery import discover_scpi
+
+    try:
+        endpoints = asyncio.run(discover_scpi(subnet, port, timeout=timeout))
+        console.print_json(json.dumps([endpoint.to_dict() for endpoint in endpoints]))
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+
 def _load_configured_scope(config_path: Path | None):
     try:
         config = load_config(config_path)
