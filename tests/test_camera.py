@@ -67,7 +67,7 @@ async def test_pinned_endpoint(config, monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     await camera.open_camera(config)
     command = spawn.await_args.args
-    assert command[-2:] == ("kit.invalid", "scopeloop-camera")
+    assert command[-2:] == ("kit.invalid", "scopeloop-camera-local")
     assert "StrictHostKeyChecking=yes" in command
     assert "BatchMode=yes" in command
     assert str(config.ssh_config) in command

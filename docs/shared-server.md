@@ -44,7 +44,7 @@ its argument to test submission, disconnection and retrieval.
   manage roles, approve handoffs and run paid analysis. Agents signed in
   under one Tailscale login share its authority. Give each person a separate login.
 
-The admin can also request a [private i.MX 95 camera preview](camera.md) with
+The admin can also request a [direct i.MX 95 camera preview](camera.md) with
 `camera` and empty parameters. Only the dashboard can approve, view or stop
 the preview. The session retains counts and timing. Video stays in memory.
 

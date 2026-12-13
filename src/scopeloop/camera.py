@@ -52,7 +52,7 @@ async def open_camera(config: CameraConfig) -> asyncio.subprocess.Process:
         "-o",
         "IdentitiesOnly=yes",
         config.host,
-        "scopeloop-camera",
+        "scopeloop-camera-local",
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,

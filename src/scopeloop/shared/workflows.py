@@ -99,7 +99,7 @@ class Workflows:
         if instruments.power_supply:
             self.registry["supply"] = {"type": "HMP4040 status only"}
         if instruments.camera:
-            self.registry["camera"] = {"type": "i.MX 95 · Live preview"}
+            self.registry["camera"] = {"type": "i.MX 95 · Direct preview"}
         if analyst:
             self.registry["analyze"] = {"type": "OpenAI evidence analysis", "model": analyst.model}
 

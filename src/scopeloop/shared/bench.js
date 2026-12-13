@@ -190,7 +190,7 @@ async function details(id) {
     } else pane.append(el("code",id));
     if(j.parameters && Object.keys(j.parameters).length) pane.append(el("p","Request"),el("pre",JSON.stringify(j.parameters,null,2)));
     if(camera && j.state==="failed") {
-        pane.append(el("p","Preview unavailable. Check that the camera is streaming to the display and the kit is reachable from the bench."));
+        pane.append(el("p","Preview unavailable. Check the kit’s local camera service and its Ethernet or Wi-Fi connection to the bench."));
     } else if(camera && j.state==="complete") {
         pane.append(el("p","Preview ended · "+j.result.ended+" · "+j.result.frames_received+" frames received. No recording was saved."));
     } else if(j.result) pane.append(el("p","Result"),el("pre",j.result.analysis||JSON.stringify(j.result,null,2)));
