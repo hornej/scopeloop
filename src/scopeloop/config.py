@@ -221,6 +221,21 @@ class HantekConfig(BaseModel):
     scope_zero_reference: str | None = None
 
 
+class CameraConfig(BaseModel, extra="forbid"):
+    """One pinned SSH destination serving a fixed i.MX 95 preview command."""
+
+    type: Literal["imx95"]
+    host: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$")
+    ssh_config: Path
+
+    @field_validator("ssh_config")
+    @classmethod
+    def absolute_config(cls, path: Path) -> Path:
+        if not path.is_absolute():
+            raise ValueError("Use an absolute path to the private SSH configuration")
+        return path
+
+
 class InstrumentsConfig(BaseModel):
     """All instrument configurations."""
 
@@ -228,6 +243,7 @@ class InstrumentsConfig(BaseModel):
     hantek: HantekConfig | None = None
     power_supply: PowerSupplyConfig | None = None
     logic_analyzer: LogicAnalyzerConfig | None = None
+    camera: CameraConfig | None = None
 
 
 class FixtureConnectionConfig(BaseModel):

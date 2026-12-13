@@ -20,7 +20,7 @@ from scopeloop.saleae_labels import sha256
 from scopeloop.scope import create_scope_from_config
 from scopeloop.scope_evidence import ScopeRecipe, capture_scope_evidence, waveform_metrics
 
-LIVE = {"scope", "logic", "supply"}
+LIVE = {"scope", "logic", "supply", "camera"}
 
 
 class RequestError(ValueError):
@@ -98,6 +98,8 @@ class Workflows:
             }
         if instruments.power_supply:
             self.registry["supply"] = {"type": "HMP4040 status only"}
+        if instruments.camera:
+            self.registry["camera"] = {"type": "i.MX 95 · Live preview"}
         if analyst:
             self.registry["analyze"] = {"type": "OpenAI evidence analysis", "model": analyst.model}
 

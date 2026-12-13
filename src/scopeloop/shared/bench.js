@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const names = {logic:"Logic analyzer",scope:"Oscilloscope",supply:"Power supply",replay:"Offline self-test",analyze:"OpenAI analysis"};
+const names = {logic:"Logic analyzer",scope:"Oscilloscope",supply:"Power supply",camera:"Camera",replay:"Offline self-test",analyze:"OpenAI analysis"};
 const labels = {waiting:"Needs handoff",queued:"Queued",running:"Running",complete:"Complete",failed:"Failed",cancelled:"Cancelled",interrupted:"Interrupted"};
 const endpoint = location.origin + "/mcp";
 let state, busy=false, noticeTimer, selected;
@@ -28,6 +28,7 @@ function report(text) {
 }
 function show(title) {
     selected=null;
+    $("modal").classList.remove("preview");
     $("title").textContent=title;
     $("error").textContent="";
     $("content").replaceChildren();
@@ -57,12 +58,20 @@ function instrument(kind, info) {
     const trace=document.createElementNS(svg.namespaceURI,"path");
     trace.setAttribute("fill","none"); trace.setAttribute("stroke","currentColor");
     trace.setAttribute("stroke-width","2.4");
-    trace.setAttribute("d",({logic:"M1 23H8V6H20V23H30V6H39",scope:"M1 15Q6 -7 11 15T21 15T31 15Q35 30 39 15",supply:"M1 10H39M1 20H9M16 20H24M31 20H39"})[kind]);
+    trace.setAttribute("d",({logic:"M1 23H8V6H20V23H30V6H39",scope:"M1 15Q6 -7 11 15T21 15T31 15Q35 30 39 15",supply:"M1 10H39M1 20H9M16 20H24M31 20H39",camera:"M3 6H26V24H3Z M26 12L37 6V24L26 18Z M8 11H13"})[kind]);
     svg.append(trace); head.append(left,svg);
     const foot=el("div",undefined,"bar");
     foot.append(el("span",active?"Running":hold?"Reserved":"Unreserved","tag "+(active?"running":hold?"held":"")));
     const mine=hold?.owner===state.login;
-    if(info.allowed && (mine || (!hold && !active))) {
+    if(kind==="camera" && info.allowed) {
+        card.id="camera";
+        const waiting=state.jobs.find(j=>j.kind===kind && j.state==="waiting");
+        const job=active||waiting;
+        foot.append(button(active?"View preview":waiting?"Review request":"Request preview",async()=>{
+            const j=job||await change("submit",{workflow:kind,parameters:{},request_id:crypto.randomUUID()});
+            await details(j.id);
+        },"primary"));
+    } else if(info.allowed && (mine || (!hold && !active))) {
         foot.append(button(mine?"Release":"Reserve 15 min",()=>change("reserve",{resource:kind,minutes:mine?0:15})));
     }
     card.append(head,foot);
@@ -90,16 +99,29 @@ async function refresh() {
         $("health").className="";
         $("health").textContent="Server online";
         if(JSON.stringify(state)===JSON.stringify(next)) return;
+        const firstLoad=!state;
         state=next;
         $("version").textContent="v"+state.version;
         $("identity").textContent=state.login+" · "+state.role;
         $("access").hidden=state.role!=="admin";
         $("instruments").replaceChildren(...Object.entries(state.workflows).filter(([,v])=>v.handoff_required).map(([k,v])=>instrument(k,v)));
         renderJobs();
+        if(firstLoad && location.hash==="#camera" && $("camera")) {
+            const pending=state.jobs.find(j=>j.kind==="camera" && j.state==="waiting");
+            if(pending) await details(pending.id);
+            else $("camera").scrollIntoView({block:"nearest"});
+        }
         if (selected && $("modal").open && state.jobs.find(j=>j.id===selected.id)?.state!==selected.state) {
             await details(selected.id);
         }
-    } catch (e) { $("health").textContent="Disconnected · stale data"; $("health").className="offline"; }
+    } catch (e) {
+        $("health").textContent="Disconnected · stale data";
+        $("health").className="offline";
+        if ($("modal").open && $("modal").classList.contains("preview")) {
+            $("modal").close();
+            report("Lost connection to the camera. Reopen the preview when the bench is online.");
+        }
+    }
 }
 function field(text,control) {
     const label=el("label",text);
@@ -133,7 +155,8 @@ function newJob() {
         } else if(k==="analyze") {
             prompt.value="Summarize observations, uncertainty and next steps.";
             input.append(field("Question",prompt),field("Evidence text",recipe),el("p","This sends the text to OpenAI and uses the bench project’s API credits.","note"));
-        } else if(k==="replay") input.append(el("p","Check scheduling and measurement math using synthetic samples. No hardware or API credits are used."));
+        } else if(k==="camera") input.append(el("p","View live video for up to five minutes. Only the bench owner can watch. No recording is saved."));
+        else if(k==="replay") input.append(el("p","Check scheduling and measurement math using synthetic samples. No hardware or API credits are used."));
         if(info.handoff_required) input.append(el("p","The bench owner must review and approve this request before hardware access.","note"));
         const nonce=crypto.randomUUID();
         submit.replaceChildren(button(k==="analyze"?"Send for analysis":info.handoff_required?"Request handoff":"Run self-test",async()=>{
@@ -152,19 +175,39 @@ async function details(id) {
     const pane=show(names[j.kind]); selected=j;
     const bar=el("div",undefined,"bar");
     bar.append(el("span",labels[j.state],"tag "+j.state),el("small",date(j.created)+" · "+j.owner));
-    pane.append(bar,el("code",id));
+    pane.append(bar);
+    const camera=j.kind==="camera" && state.role==="admin";
+    if(camera && j.state==="running") {
+        $("modal").classList.add("preview");
+        const image=el("img"), status=el("p","Connecting to the camera…","note");
+        image.alt="i.MX 95 camera preview";
+        image.onload=()=>{status.textContent="Live · No recording · Five-minute limit";};
+        image.onerror=()=>{status.textContent="Preview unavailable. Check the job status.";};
+        image.src="/jobs/"+id+"/preview.mjpg";
+        pane.append(image,status);
+    } else if(camera && j.state==="waiting") {
+        pane.append(el("p","Start a private i.MX 95 preview for up to five minutes. Check that the camera is free and the scene is safe to share. No video is saved."));
+    } else pane.append(el("code",id));
     if(j.parameters && Object.keys(j.parameters).length) pane.append(el("p","Request"),el("pre",JSON.stringify(j.parameters,null,2)));
-    if(j.result) pane.append(el("p","Result"),el("pre",j.result.analysis||JSON.stringify(j.result,null,2)));
+    if(camera && j.state==="failed") {
+        pane.append(el("p","Preview unavailable. Check that the camera is streaming to the display and the kit is reachable from the bench."));
+    } else if(camera && j.state==="complete") {
+        pane.append(el("p","Preview ended · "+j.result.ended+" · "+j.result.frames_received+" frames received. No recording was saved."));
+    } else if(j.result) pane.append(el("p","Result"),el("pre",j.result.analysis||JSON.stringify(j.result,null,2)));
     for(const [name,url] of Object.entries(j.downloads||{})){
         const link=el("a",name);link.href=url;pane.append(link);
     }
     const actions=el("div",undefined,"actions");
+    if(camera && j.state==="running")
+        actions.append(button("Stop preview",()=>change("stop_preview",{job:id}),"primary"));
     if(["waiting","queued"].includes(j.state)&&(j.owner===state.login||state.role==="admin"))
         actions.append(button("Cancel job",()=>change("cancel",{job:id})));
     if(j.state==="waiting"&&state.role==="admin")
         actions.append(button("Confirm idle handoff…",async()=>{
-            if(confirm("I have an explicit handoff from the current bench owner. The setup is verified and idle for this specific job. Start it now?"))
+            if(confirm("I have an explicit handoff from the current bench owner. The setup is verified and idle for this specific job. Start it now?")) {
                 await change("approve",{job:id,idle_handoff:true});
+                if(camera) await details(id);
+            }
         },"primary"));
     pane.append(actions);
 }
@@ -192,4 +235,11 @@ $("copy").onclick=()=>navigator.clipboard.writeText(endpoint).then(()=>report("M
 $("new").onclick=()=>state?newJob():report("Waiting for the server");
 $("access").onclick=access;
 $("close").onclick=()=>$("modal").close();
+$("modal").onclose=()=>{
+    if(!$("modal").open) {
+        $("content").querySelector("img")?.removeAttribute("src");
+        $("content").replaceChildren();
+        selected=null;
+    }
+};
 refresh(); setInterval(refresh,4000);

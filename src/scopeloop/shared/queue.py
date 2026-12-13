@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from scopeloop import __version__
+from scopeloop.camera import CameraPreview
 from scopeloop.resources import HostLease, ResourceManager
 from scopeloop.saleae_labels import sha256
 from scopeloop.session import SessionManager
@@ -24,6 +25,7 @@ REQUIRED = {
     "scope": "engineer",
     "logic": "operator",
     "supply": "operator",
+    "camera": "admin",
     "analyze": "admin",
     "replay": "viewer",
 }
@@ -53,6 +55,7 @@ class Bench:
         self.flows = workflows
         self.resources = ResourceManager()
         self.tasks = {}
+        self.preview: CameraPreview | None = None
         self.wakeup = asyncio.Event()
         self.stopping = False
 
@@ -77,6 +80,8 @@ class Bench:
                 yield
             finally:
                 self.stopping = True
+                if self.preview:
+                    self.preview.stop()
                 self.wakeup.set()
                 await worker
                 await asyncio.gather(*self.tasks.values(), return_exceptions=True)
@@ -227,6 +232,12 @@ class Bench:
             self._state(job, "cancelled", login)
         return self.detail(login, job)
 
+    def camera_preview(self, login, job) -> CameraPreview:
+        self.require(login, "admin")
+        if not self.preview or self.preview.job != job:
+            raise RequestError("Preview is not running")
+        return self.preview
+
     @staticmethod
     def _summary(row):
         return {
@@ -319,11 +330,16 @@ class Bench:
             if kind in LIVE:
                 self.audit(actor, "idle_handoff", job)
             self._state(job, "running", actor)
+        if kind == "camera":
+            self.preview = CameraPreview(self.flows.config.instruments.camera, job)
         task = asyncio.create_task(self._run(row), name=job)
         self.tasks[kind] = task
         task.add_done_callback(lambda t: self._done(kind, t))
 
     def _done(self, kind, task):
+        if kind == "camera" and self.preview:
+            self.preview.stop()
+            self.preview = None
         self.tasks.pop(kind, None)
         if not task.cancelled() and task.exception():
             LOG.error("Worker ended unexpectedly for %s", kind)
@@ -370,7 +386,10 @@ class Bench:
             root.mkdir(parents=True, exist_ok=False)
             state = "interrupted"
             try:
-                result = await self.flows.run(kind, json.loads(row["params"]), root, job)
+                if kind == "camera":
+                    result = await self.camera_preview(row["owner"], job).run()
+                else:
+                    result = await self.flows.run(kind, json.loads(row["params"]), root, job)
                 (root / "result.json").write_text(
                     json.dumps(result, allow_nan=False), encoding="utf8"
                 )

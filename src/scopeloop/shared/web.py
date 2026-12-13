@@ -18,7 +18,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from starlette.routing import Mount, Route
 
 from scopeloop.config import load_config
@@ -140,7 +140,8 @@ def make_app(bench: Bench, host: str):
         """Queue one job. Use a unique request_id and reuse it only for retries.
         replay: {} (offline, no hardware). logic: {recipe,metadata,native_labels?}.
         scope: {kind,channel,signal,probe,connection,ground,limitations} using a ScopeRecipe
-        without input paths. supply: {} reads status. Hardware waits for manual handoff.
+        without input paths. supply: {} reads status. camera: {} requests a private dashboard
+        preview (admin only, no recording). Hardware waits for manual handoff.
         analyze: {evidence,prompt?} explicitly sends text to OpenAI, admin only, billable.
         Only submit workflows marked allowed by bench_status.
         """
@@ -153,7 +154,7 @@ def make_app(bench: Bench, host: str):
 
     @mcp.tool()
     async def bench_reserve(ctx: Context, resource: str, minutes: int) -> dict[str, Any]:
-        """Reserve scope, logic or supply for 1–30 minutes. Use 0 to release your hold.
+        """Reserve scope, logic, camera or supply for 1–30 minutes. Use 0 to release your hold.
         This schedules access within the service. It cannot authorize a live job.
         """
         return bench.reserve(caller(ctx), resource, minutes)
@@ -171,6 +172,14 @@ def make_app(bench: Bench, host: str):
 
     async def job(request):
         return JSONResponse(detail(request.state.login, request.path_params["job"]))
+
+    async def preview(request):
+        camera = bench.camera_preview(request.state.login, request.path_params["job"])
+        return StreamingResponse(
+            camera.stream(),
+            media_type="multipart/x-mixed-replace; boundary=scopeloop",
+            headers={"Cross-Origin-Resource-Policy": "same-origin"},
+        )
 
     async def download(request):
         path = await asyncio.to_thread(
@@ -197,6 +206,9 @@ def make_app(bench: Bench, host: str):
                 result = bench.review(login, body["job"])
             elif kind == "cancel":
                 result = bench.cancel(login, body["job"])
+            elif kind == "stop_preview":
+                bench.camera_preview(login, body["job"]).stop()
+                result = {"stopping": True}
             elif kind == "reserve":
                 result = bench.reserve(login, body["resource"], body["minutes"])
             else:
@@ -228,6 +240,7 @@ def make_app(bench: Bench, host: str):
             Route("/bench.css", static),
             Route("/status", status),
             Route("/jobs/{job}", job),
+            Route("/jobs/{job}/preview.mjpg", preview),
             Route("/files/{job}/{name:path}", download),
             Route("/action", action, methods=["POST"]),
             Mount("/", app=remote),

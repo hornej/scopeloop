@@ -44,7 +44,11 @@ its argument to test submission, disconnection and retrieval.
   manage roles, approve handoffs and run paid analysis. Agents signed in
   under one Tailscale login share its authority. Give each person a separate login.
 
-Use `bench_reserve` with a configured resource (scope, logic or supply) and
+The admin can also request a [private i.MX 95 camera preview](camera.md) with
+`camera` and empty parameters. Only the dashboard can approve, view or stop
+the preview. The session retains counts and timing. Video stays in memory.
+
+Use `bench_reserve` with a configured resource (scope, logic, camera or supply) and
 1–30 minutes. Use zero minutes to release your hold. Reservations govern this
 service. Cooperative host locks protect actual driver sessions. Local CLI users,
 vendor software and people at the front panel still need a handoff.
