@@ -18,6 +18,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool, ToolAnnotations
 
+from scopeloop import portal_mcp
 from scopeloop.comparison import compare_bundles
 from scopeloop.config import (
     Config,
@@ -112,6 +113,7 @@ def _power_tool(name: str, description: str, properties: dict, required: list[st
 
 
 TOOLS = [
+    *portal_mcp.TOOLS,
     Tool(
         name="scopeloop_hat_status",
         description="Read the local Zero Pi HAT owner's GPIO/fault state; "
@@ -715,6 +717,12 @@ async def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return await _handle_power(name.removeprefix("scopeloop_power_"), args)
     if name.startswith("scopeloop_hantek_"):
         return await _handle_hantek(name.removeprefix("scopeloop_hantek_"), args)
+    if name.startswith(portal_mcp.PREFIX):
+        return await portal_mcp.dispatch(
+            name, args, _get_config(), _get_resource_manager(), _client_id,
+            _session_manager.active_session if _session_manager else None,
+        )
+
     if name == "scopeloop_evidence_export":
         from scopeloop.viewers import export_viewers
 

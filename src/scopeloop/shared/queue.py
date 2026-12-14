@@ -25,6 +25,7 @@ REQUIRED = {
     "scope": "engineer",
     "logic": "operator",
     "supply": "operator",
+    "portal_hub": "admin",
     "camera": "admin",
     "analyze": "admin",
     "replay": "viewer",
@@ -251,7 +252,7 @@ class Bench:
         view = self._summary(row)
         if login in (row["owner"], self.owner):
             view["parameters"] = json.loads(row["params"])
-        if row["result"] and (row["kind"] != "analyze" or login == self.owner):
+        if row["result"] and (row["kind"] not in {"analyze", "portal_hub"} or login == self.owner):
             view["result"] = json.loads(row["result"])
         return view
 

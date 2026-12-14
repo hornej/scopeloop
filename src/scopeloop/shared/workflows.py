@@ -15,12 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from scopeloop.config import Config
 from scopeloop.evidence import validate_bundle
 from scopeloop.logic import LogicCaptureService
+from scopeloop.portal_hub import ACTIONS, BOARD, configured_hub, run_hub
 from scopeloop.power import PowerSupplyService
+from scopeloop.resources import ResourceManager
 from scopeloop.saleae_labels import sha256
 from scopeloop.scope import create_scope_from_config
 from scopeloop.scope_evidence import ScopeRecipe, capture_scope_evidence, waveform_metrics
 
-LIVE = {"scope", "logic", "supply", "camera"}
+LIVE = {"scope", "logic", "supply", "camera", "portal_hub"}
 
 
 class RequestError(ValueError):
@@ -98,6 +100,13 @@ class Workflows:
             }
         if instruments.power_supply:
             self.registry["supply"] = {"type": "HMP4040 status only"}
+        device = config.devices.get("portal_hub")
+        if device and device.type == BOARD:
+            configured_hub(config)
+            self.registry["portal_hub"] = {
+                "type": "Portal Hub v2.0.1 · USB",
+                "actions": {name: model.model_json_schema() for name, model in ACTIONS.items()},
+            }
         if instruments.camera:
             self.registry["camera"] = {"type": "i.MX 95 · Direct preview"}
         if analyst:
@@ -130,6 +139,12 @@ class Workflows:
                     if request.metadata.get(key) in ("", None):
                         raise RequestError("Missing recipe metadata: " + key)
                 return request.model_dump()
+            if kind == "portal_hub":
+                args = dict(params)
+                action = args.pop("action", None)
+                if not isinstance(action, str) or action not in ACTIONS:
+                    raise RequestError("Choose status, pulse, listen or send")
+                return {"action": action, **ACTIONS[action].model_validate(args).model_dump()}
             if kind == "analyze":
                 analysis = Analysis.model_validate(params)
                 if len(analysis.evidence.encode()) > 64000:
@@ -191,6 +206,10 @@ class Workflows:
                 summary = {"recipe": params["recipe"], "artifact_count": len(bundle.files)}
             finally:
                 await service.disconnect(close_captures=True)
+        elif kind == "portal_hub":
+            action = ACTIONS[params.pop("action")].model_validate(params)
+            result = await run_hub(self.config, action, output, ResourceManager(), job)
+            summary = {k: v for k, v in result.items() if k != "frames"}
         elif kind == "supply":
             service = PowerSupplyService(self.config.instruments.power_supply)
             result = await service.command("status", {"output": str(output)}, job)

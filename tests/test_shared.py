@@ -102,6 +102,53 @@ def test_http_gate(client):
     )
 
 
+async def test_portal_hub_approval_and_evidence(config, tmp_path, monkeypatch):
+    from scopeloop.config import DeviceConfig
+
+    name = "portal_hub"
+    assert name not in Workflows(config).registry
+    config.devices[name] = DeviceConfig(
+        alias=name, type="portal-hub-v2.0.1",
+        match={"vid": "1209", "pid": "0001", "serial": "TEST"},
+    )
+    calls = []
+
+    async def fake_hub(config, action, output, manager, job):
+        calls.append(action)
+        output.mkdir()
+        (output / "result.json").write_text("{}", encoding="utf8")
+        files = {"result.json": sha256(output / "result.json")}
+        (output / "manifest.json").write_text(
+            json.dumps({"status": "complete", "files": files}), encoding="utf8"
+        )
+        return {"frame_count": 1, "frames": [{}]}
+
+    monkeypatch.setattr(workflows, "run_hub", fake_hub)
+    b = Bench(tmp_path, OWNER, Workflows(config))
+    async with b.serve():
+        b.set_role(OWNER, OTHER, "engineer")
+        assert b.status(OWNER)["workflows"][name]["handoff_required"]
+        with pytest.raises(RequestError, match="denied"):
+            b.submit(OTHER, name, {"action": "status"})
+        for invalid in [
+            {"action": "pulse", "channel": 1, "duration_ms": 10},
+            {"action": "status", "port": "/dev/other"},
+            {"action": "send", "bitrate": 125000, "can_id": 42, "data": "00"},
+        ]:
+            with pytest.raises(RequestError):
+                b.submit(OWNER, name, invalid)
+        params = {"action": "listen", "bitrate": 500000}
+        job = b.submit(OWNER, name, params, "listen-1")
+        assert job["state"] == "waiting" and not calls
+        b.review(OWNER, job["id"])
+        await b.tasks[name]
+        done = b.submit(OWNER, name, params, "listen-1")
+        assert done["state"] == "complete" and len(calls) == 1
+        assert "frames" not in done["result"] and done["result"]["frame_count"] == 1
+        assert b.artifact_path(done, "result.json").is_file()
+        assert "result" not in b.detail(OTHER, job["id"])
+
+
 def test_remote_mcp_roles_and_replay(client):
     tools = {t["name"] for t in rpc(client, "tools/list", {})["tools"]}
     assert tools == {"bench_status", "bench_job", "bench_submit", "bench_cancel", "bench_reserve"}

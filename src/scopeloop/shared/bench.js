@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const names = {logic:"Logic analyzer",scope:"Oscilloscope",supply:"Power supply",camera:"Camera",replay:"Offline self-test",analyze:"OpenAI analysis"};
+const names = {logic:"Logic analyzer",scope:"Oscilloscope",supply:"Power supply",camera:"Camera",portal_hub:"Portal Hub",replay:"Offline self-test",analyze:"OpenAI analysis"};
 const labels = {waiting:"Needs handoff",queued:"Queued",running:"Running",complete:"Complete",failed:"Failed",cancelled:"Cancelled",interrupted:"Interrupted"};
 const endpoint = location.origin + "/mcp";
 let state, busy=false, noticeTimer, selected;
@@ -58,7 +58,7 @@ function instrument(kind, info) {
     const trace=document.createElementNS(svg.namespaceURI,"path");
     trace.setAttribute("fill","none"); trace.setAttribute("stroke","currentColor");
     trace.setAttribute("stroke-width","2.4");
-    trace.setAttribute("d",({logic:"M1 23H8V6H20V23H30V6H39",scope:"M1 15Q6 -7 11 15T21 15T31 15Q35 30 39 15",supply:"M1 10H39M1 20H9M16 20H24M31 20H39",camera:"M3 6H26V24H3Z M26 12L37 6V24L26 18Z M8 11H13"})[kind]);
+    trace.setAttribute("d",({logic:"M1 23H8V6H20V23H30V6H39",scope:"M1 15Q6 -7 11 15T21 15T31 15Q35 30 39 15",supply:"M1 10H39M1 20H9M16 20H24M31 20H39",camera:"M3 6H26V24H3Z M26 12L37 6V24L26 18Z M8 11H13",portal_hub:"M1 18H10L28 6M28 18H39M7 24H33"})[kind]);
     svg.append(trace); head.append(left,svg);
     const foot=el("div",undefined,"bar");
     foot.append(el("span",active?"Running":hold?"Reserved":"Unreserved","tag "+(active?"running":hold?"held":"")));
@@ -152,6 +152,25 @@ function newJob() {
         } else if(k==="scope") {
             recipe.value=JSON.stringify({kind:"noise_floor",channel:"CH1",signal:"",probe:"",connection:"",ground:"",limitations:[]},null,2);
             input.append(field("Scope recipe (JSON)",recipe));
+        } else if(k==="portal_hub") {
+            const examples={
+                status:{},listen:{bitrate:500000,data_bitrate:2000000,duration_ms:1000,limit:128},
+                pulse:{channel:1,duration_ms:100,confirm:false},
+                send:{bitrate:500000,can_id:null,data:"",extended:false,fd:false,brs:false,confirm:false}
+            };
+            choice=options([["status","Check firmware"],["listen","Listen to CAN"],["pulse","Pulse a dry output"],["send","Transmit a CAN frame"]]);
+            const note=el("p","","note");
+            choice.onchange=()=>{
+                recipe.value=JSON.stringify(examples[choice.value],null,2);
+                note.textContent=({
+                    status:"Checks driver readiness. No relay or CAN action.",
+                    listen:"Listen only. Set both rates in bit/s. Frames are saved in result.json.",
+                    pulse:"Dry outputs 1–3 only. Verify the load and set confirm to true to request a pulse of 1–2000 ms.",
+                    send:"Enter a decimal CAN ID and hex data. Verify the bus and set confirm to true. The controller may retry."
+                })[choice.value];
+            };
+            choice.onchange();
+            input.append(field("Hub operation",choice),note,field("Parameters (JSON)",recipe));
         } else if(k==="analyze") {
             prompt.value="Summarize observations, uncertainty and next steps.";
             input.append(field("Question",prompt),field("Evidence text",recipe),el("p","This sends the text to OpenAI and uses the bench project’s API credits.","note"));
@@ -163,6 +182,7 @@ function newJob() {
             let parameters={};
             if(k==="logic") parameters={recipe:choice.value,metadata:JSON.parse(recipe.value)};
             if(k==="scope") parameters=JSON.parse(recipe.value);
+            if(k==="portal_hub") parameters={...JSON.parse(recipe.value),action:choice.value};
             if(k==="analyze") parameters={prompt:prompt.value,evidence:recipe.value};
             const j=await change("submit",{workflow:k,parameters,request_id:nonce});
             await details(j.id);

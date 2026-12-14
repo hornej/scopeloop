@@ -14,6 +14,7 @@ selected text using its own OpenAI project. Local CLI and stdio MCP remain avail
 
 ## Bench workflows
 
+- [Portal Entryways Hub v2.0.1 dry relay pulses and CAN debugging](docs/portal-hub.md)
 - [i.MX 95 camera preview](docs/camera.md)
 - [Zero Pi HAT v0.1.0 shared-output control](docs/zero-pi-hat.md)
 - [Hantek 2000 USB scope, DMM and generator](docs/hantek.md)

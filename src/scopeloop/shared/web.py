@@ -142,6 +142,8 @@ def make_app(bench: Bench, host: str):
         scope: {kind,channel,signal,probe,connection,ground,limitations} using a ScopeRecipe
         without input paths. supply: {} reads status. camera: {} requests a private dashboard
         preview (admin only, no recording). Hardware waits for manual handoff.
+        portal_hub (admin only) uses action and the fields in workflows.portal_hub.actions.
+        Use status or listen for observation. Pulse and send require explicit authorization.
         analyze: {evidence,prompt?} explicitly sends text to OpenAI, admin only, billable.
         Only submit workflows marked allowed by bench_status.
         """
@@ -154,7 +156,7 @@ def make_app(bench: Bench, host: str):
 
     @mcp.tool()
     async def bench_reserve(ctx: Context, resource: str, minutes: int) -> dict[str, Any]:
-        """Reserve scope, logic, camera or supply for 1–30 minutes. Use 0 to release your hold.
+        """Reserve scope, logic, portal_hub, camera or supply for 1–30 minutes. Use 0 to release.
         This schedules access within the service. It cannot authorize a live job.
         """
         return bench.reserve(caller(ctx), resource, minutes)

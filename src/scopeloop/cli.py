@@ -26,6 +26,7 @@ from scopeloop.hat_cli import app as hat_app
 from scopeloop.host import collect_host_status, format_bytes
 from scopeloop.instruments.base import InstrumentError
 from scopeloop.logic import LogicCaptureService, parse_metadata
+from scopeloop.portal_cli import app as portal_app
 from scopeloop.power_cli import app as power_app
 from scopeloop.safety import GuardrailType, SafetyConfig, SafetyGuardrails
 from scopeloop.scope import ScopeConfigError, create_scope_from_config, parse_si_value
@@ -43,6 +44,7 @@ app.add_typer(power_app, name="power")
 app.add_typer(hat_app, name="hat")
 app.add_typer(hantek_app, name="hantek")
 app.add_typer(thermocouple_app, name="thermocouple")
+app.add_typer(portal_app, name="portal-hub")
 
 
 def version_callback(value: bool) -> None:
