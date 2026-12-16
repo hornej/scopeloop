@@ -252,8 +252,11 @@ def test_mcp_repeat_uses_reviewed_parameters_and_human_choice(client, bench, mon
     body["idle_handoff"] = True
     assert client.post("/action", headers=ACTION, json=body).status_code == 200
     completed(job)
+    assert submit(request_id="original", repeat_of=job)["isError"]
     again = submit(request_id="next", repeat_of=job)["structuredContent"]
     completed(again["id"])
+    assert submit(request_id="next", repeat_of=again["id"])["isError"]
+    assert submit(request_id="next", parameters=LOGIC)["isError"]
     assert first["parameters"] == again["parameters"] and calls[0] == calls[1]
     handoff = client.get("/status", headers=AUTH).json()["repeat_handoffs"]["logic"]
     assert handoff["remaining"] == MAX_REPEATS - 1
@@ -263,6 +266,28 @@ def test_mcp_repeat_uses_reviewed_parameters_and_human_choice(client, bench, mon
     assert submit(request_id="next", repeat_of=job)["structuredContent"]["id"] == again["id"]
     assert submit(request_id="closed", repeat_of=job)["isError"]
     assert len(calls) == 2
+
+
+async def test_repeat_request_identity_survives_upgrade(bench, monkeypatch):
+    async def capture(*args):
+        return {}
+
+    monkeypatch.setattr(bench.flows, "run", capture)
+    async with bench.serve():
+        original = bench.submit(OWNER, "logic", LOGIC, "first")["id"]
+        bench.review(OWNER, original, allow_repeats=True)
+        await bench.tasks["logic"]
+        repeat = bench.submit(OWNER, "logic", {}, "second", repeat_of=original)["id"]
+        await bench.tasks["logic"]
+        # Emulate the deployed schema with the original audit records.
+        bench.db.execute("ALTER TABLE jobs DROP COLUMN repeat_of")
+
+    restarted = Bench(bench.root, OWNER, bench.flows)
+    async with restarted.serve():
+        assert restarted.submit(OWNER, "logic", {}, "second", repeat_of=original)["id"] == repeat
+        with pytest.raises(RequestError, match="already used"):
+            restarted.submit(OWNER, "logic", LOGIC, "second")
+        assert not restarted.tasks
 
 
 async def test_repeats_bounded_no_takeover_or_batch_start(bench, monkeypatch):

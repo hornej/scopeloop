@@ -16,10 +16,11 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import wraps
@@ -85,7 +86,7 @@ class HostLease:
             raise ResourceError("A worker requires an acquired POSIX lease")
         return "SCOPELOOP_LEASE_" + self.path.stem, self._file.fileno()
 
-    def acquire(self):
+    def acquire(self, *, inherit: bool = True):
         if self._file is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +107,8 @@ class HostLease:
                 # A supervised worker may borrow the parent's open file description
                 # once. Still take the real flock and verify the exact lock inode.
                 # Closing this copy leaves the supervisor's lock held through shutdown.
-                inherited = os.environ.pop("SCOPELOOP_LEASE_" + self.path.stem, None)
+                name = "SCOPELOOP_LEASE_" + self.path.stem
+                inherited = os.environ.pop(name, None) if inherit else None
                 if inherited is not None:
                     if not inherited.isdecimal() or int(inherited) <= 2:
                         raise OSError("Invalid inherited lease descriptor")
@@ -120,6 +122,20 @@ class HostLease:
                     self._file = handle
                     return
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # A supervisor uses a private umask for run evidence. Keep lock
+                # files usable by the group of a deliberately shared directory.
+                root = self.path.parent.stat()
+                file = os.fstat(handle.fileno())
+                if (
+                    root.st_mode & 0o022 == 0o020
+                    and root.st_gid == file.st_gid
+                    and file.st_uid == os.geteuid()
+                    and file.st_mode & 0o060 != 0o060
+                    and stat.S_ISREG(file.st_mode)
+                    and file.st_nlink == 1
+                    and os.path.samestat(file, self.path.lstat())
+                ):
+                    os.fchmod(handle.fileno(), (file.st_mode & 0o600) | 0o060)
         except OSError as exc:
             handle.close()
             raise ResourceError(f"Resource busy: {self.key}; lease {self.path}") from exc
@@ -137,6 +153,20 @@ class HostLease:
         if self._file is not None:
             self._file.close()
             self._file = None
+
+
+def claim_scope_endpoint(address: str, port: int) -> ExitStack:
+    """Hold every possible owner key until the scope socket is closed.
+
+    A DHCP address may now be a supply or load. Never borrow a supervised
+    worker's descriptors to probe that endpoint, even from the worker itself.
+    """
+    with ExitStack() as claimed:
+        for kind in ("scpi", "scope", "power_supply", "load"):
+            lease = HostLease(f"{kind}:{address}:{port}")
+            lease.acquire(inherit=False)
+            claimed.callback(lease.release)
+        return claimed.pop_all()
 
 
 class ResourceState(Enum):

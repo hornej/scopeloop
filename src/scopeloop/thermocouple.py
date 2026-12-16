@@ -38,7 +38,7 @@ class TemperatureGuard:
         self.last = None
         self.received_at = None
 
-    def accept(self, sample, now):
+    def accept(self, sample, now, *, resync=False):
         if sample.get("protocol") != PROTOCOL or sample.get("device") != self.device:
             raise ValueError("Unexpected logger protocol/device")
         if sample.get("valid") is not True or sample.get("latched") is not False:
@@ -64,15 +64,24 @@ class TemperatureGuard:
         if type(sample.get("seq")) is not int or sample["seq"] < 1:
             raise ValueError("Invalid sequence")
         if self.last is not None:
-            self.check_fresh(now)
-            if sample["boot"] != self.last["boot"]:
-                raise ValueError("Logger rebooted during capture")
-            if sample["seq"] != self.last["seq"] + 1:
-                raise ValueError("Missing/duplicate/out-of-order temperature sample")
-            if sample["uptime_s"] <= self.last["uptime_s"]:
-                raise ValueError("Logger monotonic time did not advance")
-            if sample["uptime_s"] - self.last["uptime_s"] > self.stale_s:
-                raise ValueError("Source sample gap exceeds freshness limit")
+            rebooted = sample["boot"] != self.last["boot"]
+            elapsed = sample["uptime_s"] - self.last["uptime_s"]
+            try:
+                self.check_fresh(now)
+                if rebooted:
+                    raise ValueError("Logger rebooted during capture")
+                if sample["seq"] != self.last["seq"] + 1:
+                    raise ValueError("Missing/duplicate/out-of-order temperature sample")
+                if elapsed <= 0:
+                    raise ValueError("Logger monotonic time did not advance")
+                if elapsed > self.stale_s:
+                    raise ValueError("Source sample gap exceeds freshness limit")
+            except ValueError:
+                # A gap is still invalid. Only a structurally valid, advancing
+                # record can establish a baseline for the next observation.
+                if resync and (rebooted or (sample["seq"] > self.last["seq"] and elapsed > 0)):
+                    self.last, self.received_at = sample, now
+                raise
         self.last, self.received_at = sample, now
         return sample
 
@@ -84,8 +93,8 @@ class TemperatureGuard:
 class TemperatureMonitor:
     """Observe faults without interrupting a test; strict stopping is opt-in.
 
-    Raw records and the device latch are never changed. After a continuity fault,
-    validation starts a new sequence baseline on the next sample. Identity and
+    Raw records and the device latch are never changed. Recovery requires
+    an advancing sequence and logger clock after a continuity fault. Identity and
     configured-limit mismatches remain errors regardless of the fault policy.
     """
 
@@ -113,12 +122,9 @@ class TemperatureMonitor:
         self.last, self.received_at = sample, now
         self.samples += 1
         try:
-            self.guard.accept(sample, now)
+            self.guard.accept(sample, now, resync=not self.stop_on_fault)
         except ValueError as error:
             self.invalid_samples += 1
-            self.guard = TemperatureGuard(
-                self.guard.device, self.guard.high_c, self.guard.stale_s
-            )
             self._fault(str(error))
         else:
             self.valid, self.error = True, None
@@ -323,14 +329,23 @@ def capture(
                 typer.echo(monitor.error or "Temperature data valid", err=True)
                 reported = condition
 
-        while time.monotonic() < end:
+        while (now := time.monotonic()) < end:
+            last = started if monitor.received_at is None else monitor.received_at
+            expires = last + monitor.guard.stale_s
+            deadline = min(end, now + 1)
+            if now < expires:
+                deadline = min(deadline, expires)
             try:
-                row = connection.read(min(end, time.monotonic() + 1))
+                row = connection.read(deadline)
             except TimeoutError:
                 pass
             else:
                 if row.get("kind") == "temperature":
-                    monitor.accept(row, time.monotonic())
+                    received = time.monotonic()
+                    if monitor.received_at is None and received > expires:
+                        monitor.check_fresh(received)
+                        report()
+                    monitor.accept(row, received)
                     # Preserve raw evidence in serial.bin and rx events. A logger
                     # may claim valid even after a host-detected sequence gap.
                     if not monitor.valid:

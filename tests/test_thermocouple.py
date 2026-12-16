@@ -281,6 +281,20 @@ def test_monitor_records_faults_and_keeps_invalid_values_unavailable(change):
     assert monitor.summary()["last_issue"]
 
 
+def test_frozen_and_reordered_frames_cannot_restore_temperature():
+    _, engine = fixture()
+    monitor = TemperatureMonitor("test-device", 110)
+    first, second = engine.sample(), engine.sample()
+    monitor.accept(first, 1)
+    monitor.accept(second, 1.5)
+    for i, row in enumerate([second, second, first, second, second]):
+        monitor.accept(row, 1.6 + i / 10)
+        assert monitor.temperature_c is None
+    assert monitor.guard.received_at == 1.5
+    monitor.accept(engine.sample(), 2.5)
+    assert monitor.temperature_c == 24
+
+
 def test_monitor_stale_data_and_continuity_recovery():
     _, engine = fixture()
     monitor = TemperatureMonitor("test-device", 110)
@@ -372,6 +386,51 @@ def test_cli_fault_policy_and_bounded_missing_data(monkeypatch, stop_on_fault, m
                 sample = json.loads(line)
                 assert not sample["valid"] and sample["tc_c"] is sample["cj_c"] is None
                 assert "conversion_timeout" in sample["host_error"]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_late_first_temperature_after_identity(monkeypatch, strict):
+    from scopeloop import thermocouple
+
+    clock = Clock()
+    _, engine = fixture()
+    deadlines = []
+    statuses = []
+
+    class Connection:
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def event(self, kind, data):
+            statuses.append(data)
+
+        def read(self, deadline):
+            deadlines.append(deadline)
+            if len(deadlines) == 1:
+                clock.sleep(0.8)
+                return {"kind": "identity"}
+            if len(deadlines) == 4:
+                clock.value = 4.5  # A blocking read overran the 4.0 deadline.
+                return engine.sample()
+            assert deadline > clock.value
+            clock.value = deadline
+            raise TimeoutError
+
+    monkeypatch.setattr(thermocouple, "ThermocoupleConnection", Connection)
+    monkeypatch.setattr(thermocouple.time, "monotonic", clock.monotonic)
+    if strict:
+        with pytest.raises(ValueError, match="stale"):
+            thermocouple.capture("unused", "test-device", None, 110, 5, True)
+    else:
+        thermocouple.capture("unused", "test-device", None, 110, 5, False)
+        assert not statuses[0]["valid"] and statuses[-1]["valid"]
+    assert deadlines[3] == 4.0
 
 
 def test_parser_rejects_nonfinite_json_and_replays_split_banner():

@@ -1,6 +1,6 @@
 """ScopeLoop - Hardware development automation platform for LLM coding agents."""
 
-__version__ = "0.4.3"
+__version__ = "0.4.4"
 
 from scopeloop.config import Config, load_config
 from scopeloop.session import Session, SessionManager

@@ -6,7 +6,7 @@ import asyncio
 import ipaddress
 from dataclasses import asdict, dataclass
 
-from scopeloop.resources import HostLease, ResourceError
+from scopeloop.resources import ResourceError, claim_scope_endpoint
 
 
 @dataclass(frozen=True)
@@ -30,12 +30,11 @@ def discovery_network(subnet: str) -> ipaddress.IPv4Network:
 
 
 async def probe_scpi(address: str, port: int = 5025, timeout: float = 0.6) -> ScpiEndpoint | None:
-    """Send only *IDN?, honoring both generic SCPI and scope endpoint leases."""
-    leases = [HostLease(f"scpi:{address}:{port}"), HostLease(f"scope:{address}:{port}")]
+    """Send only *IDN? to an unclaimed instrument endpoint."""
+    leases = None
     writer = None
     try:
-        for lease in leases:
-            lease.acquire()
+        leases = claim_scope_endpoint(address, port)
         async with asyncio.timeout(timeout):
             reader, writer = await asyncio.open_connection(address, port, limit=4096)
             writer.write(b"*IDN?\n")
@@ -48,10 +47,12 @@ async def probe_scpi(address: str, port: int = 5025, timeout: float = 0.6) -> Sc
     except (OSError, TimeoutError, ValueError, UnicodeError, ResourceError):
         return None
     finally:
-        if writer is not None:
-            writer.close()
-        for lease in reversed(leases):
-            lease.release()
+        try:
+            if writer is not None:
+                writer.close()
+        finally:
+            if leases:
+                leases.close()
 
 
 async def discover_scpi(

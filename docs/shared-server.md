@@ -116,6 +116,11 @@ unit template in `deploy/scopeloop.service` with an unprivileged user. Provide
 the private instrument config and a writable state directory on the data volume.
 Logic 2 needs write access to its capture directories. Bind the existing host
 lock directory into the service and verify identical device and inode numbers.
+On multi-user Linux hosts use a dedicated operator group and a setgid lock
+directory with mode 2770. Check that both accounts can acquire and release a
+new test lease in turn, including one created with a private umask. Existing
+owner-only files need the owning account to acquire and release them first.
+Never delete a held lock or change permissions on private run evidence.
 Use one scheduler. The local CLI and stdio server have a separate trust boundary.
 
 The root-owned environment file specifies BENCH_HOST (exact DNS name),

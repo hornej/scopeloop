@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS reservations (
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, params TEXT NOT NULL,
     state TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL,
-    session TEXT, result TEXT, nonce TEXT, UNIQUE(owner,nonce)
+    session TEXT, result TEXT, nonce TEXT, repeat_of TEXT, UNIQUE(owner,nonce)
 );
 CREATE INDEX IF NOT EXISTS active ON jobs(state,kind);
 CREATE TABLE IF NOT EXISTS events (ts REAL, actor TEXT, event TEXT, subject TEXT);
@@ -95,6 +95,15 @@ class Bench:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.executescript(DDL)
             with self.db:
+                columns = {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}
+                if "repeat_of" not in columns:
+                    # 0.4.3 recorded repeat parents only in the durable audit log.
+                    self.db.execute("BEGIN")
+                    self.db.execute("ALTER TABLE jobs ADD COLUMN repeat_of TEXT")
+                    events = self.db.execute("SELECT subject FROM events WHERE event='repeat'")
+                    for event in events:
+                        job, _, original = event["subject"].partition(" of ")
+                        self.db.execute("UPDATE jobs SET repeat_of=? WHERE id=?", (original, job))
                 for row in self.db.execute("SELECT * FROM jobs WHERE state='running'").fetchall():
                     self._state(row["id"], "interrupted", "server")
                 self.db.execute("DELETE FROM reservations WHERE until<=?", (time.time(),))
@@ -247,7 +256,8 @@ class Bench:
                 raise RequestError("Invalid request ID")
             prev = self.one("SELECT * FROM jobs WHERE owner=? AND nonce=?", login, nonce)
             if prev:
-                if prev["params"] != payload or prev["kind"] != kind:
+                identity = prev["params"], prev["kind"], prev["repeat_of"]
+                if identity != (payload, kind, repeat_of):
                     raise RequestError("Request ID already used for a different job")
                 return self.detail(login, prev["id"])
         if repeat_of is not None:
@@ -277,9 +287,9 @@ class Bench:
         state = "waiting" if kind in LIVE else "queued"
         with self.db:
             self.db.execute(
-                "INSERT INTO jobs(id,owner,kind,params,state,created,updated,nonce)"
-                " VALUES(?,?,?,?,?,?,?,?)",
-                (job, login, kind, payload, state, now, now, nonce),
+                "INSERT INTO jobs(id,owner,kind,params,state,created,updated,nonce,repeat_of)"
+                " VALUES(?,?,?,?,?,?,?,?,?)",
+                (job, login, kind, payload, state, now, now, nonce, repeat_of),
             )
             self.audit(login, "submitted", job)
         if repeat_of is not None:

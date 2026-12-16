@@ -55,7 +55,9 @@ and visible warnings; invalid values are never presented as valid temperature.
 Raw records, including fault IDs and register snapshots, remain unchanged.
 For invalid samples the CLI prints `valid: false`, null temperature fields and
 a `host_error`. The original bytes and decoded record remain in the bundle.
-After a continuity fault, the next sample starts a new sequence baseline.
+After a gap or reboot, the first advancing sample establishes the new baseline.
+Temperature stays unavailable until a consecutive sample advances the logger
+clock. Duplicate or older records cannot restore validity.
 Device/protocol or configured-limit mismatches and malformed transport data still
 fail the capture. Add `--stop-on-fault` to fail immediately on temperature faults
 or stale data when a test explicitly requires temperature monitoring.

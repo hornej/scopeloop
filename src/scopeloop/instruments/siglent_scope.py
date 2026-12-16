@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 import numpy as np
 
 from scopeloop.instruments.base import Instrument, InstrumentError, InstrumentInfo
-from scopeloop.resources import HostLease, TaskRLock, serialized
+from scopeloop.resources import TaskRLock, claim_scope_endpoint, serialized
 from scopeloop.scpi import integer, number
 
 logger = logging.getLogger(__name__)
@@ -205,8 +205,7 @@ class SiglentSDS1000X(Instrument):
                 asyncio.get_running_loop().getaddrinfo(self.address, self.port), self.timeout
             )
             canonical = addresses[0][4][0]
-            self._lease = HostLease(f"scope:{canonical}:{self.port}")
-            self._lease.acquire()
+            self._lease = claim_scope_endpoint(canonical, self.port)
             self._reader, self._writer = await asyncio.wait_for(
                 asyncio.open_connection(canonical, self.port),
                 timeout=self.timeout,
@@ -237,7 +236,7 @@ class SiglentSDS1000X(Instrument):
         self._armed_at = None
         self._freshness = None
         if self._lease:
-            self._lease.release()
+            self._lease.close()
             self._lease = None
 
     @serialized
