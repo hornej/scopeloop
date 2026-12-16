@@ -23,6 +23,35 @@ from scopeloop.scope_evidence import ScopeRecipe, capture_scope_evidence, wavefo
 from tests.test_siglent_replay import replay
 
 
+async def test_repeat_idle_scope_registration_preserves_locks_and_rejects_conflicts():
+    manager = ResourceManager()
+    key = "scope:example"
+
+    async def phase(kind="scope", metadata=None):
+        async def noop(*args):
+            pass
+
+        await manager.register(key, kind, noop, noop, metadata)
+
+    await phase()
+    registered = manager.get_resource_info(key)
+    async with manager.lock(key, "setup"):
+        with pytest.raises(ResourceError):
+            await phase()
+    await phase()
+    assert manager.get_resource_info(key) is registered
+    for args in [("supply",), ("scope", {"driver": "different"})]:
+        with pytest.raises(ResourceError):
+            await phase(*args)
+    with pytest.raises(ResourceError):
+        await manager.register(key, "scope", phase, phase)
+    await manager.connect(key)
+    with pytest.raises(ResourceError):
+        await phase()
+    await manager.disconnect(key)
+    await phase()
+
+
 async def test_priority_observe_and_same_client_other_task_cannot_preempt():
     manager = ResourceManager()
 

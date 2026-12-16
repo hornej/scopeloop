@@ -20,6 +20,7 @@ def create_scope_from_config(config: Config) -> SiglentSDS1000X:
     return SiglentSDS1000X(
         address,
         port=port,
+        timeout=oscilloscope.timeout_seconds,
         expected_serial=oscilloscope.expected_serial,
         discovery_subnet=oscilloscope.discovery_subnet,
     )

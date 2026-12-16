@@ -110,8 +110,10 @@ preserve partial evidence without a complete manifest.
 ## Mu shared server
 
 The optional `portal_hub` workflow appears when the pinned device is configured.
-Only the owner can submit jobs or fetch results. Each request needs its own
-human approval on the dashboard. Use **New job → Portal Hub** or submit through
+Only the owner can submit jobs or fetch results. Status and listen support
+[identical repeats](shared-server.md#repeat-an-observation). Pulses, transmissions
+and FIFO drains each require individual human approval.
+Use **New job → Portal Hub** or submit through
 `bench_submit`. The `portal_hub` entry in `bench_status.workflows` lists the
 per-action schemas. Set the action and its fields directly in `parameters`.
 

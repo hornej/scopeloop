@@ -12,9 +12,9 @@ from scopeloop.resources import HostLease
 
 MAX_FRAME = 2 * 1024 * 1024
 MAX_SECONDS = 300
-VIEWER_GRACE = 12
-FIRST_FRAME_TIMEOUT = 10
-FRAME_TIMEOUT = 4
+VIEWER_GRACE = 30
+FIRST_FRAME_TIMEOUT = 20
+FRAME_TIMEOUT = 8
 HEADER = re.compile(
     rb"--scopeloop\r\nContent-Type: image/jpeg\r\nContent-Length: ([0-9]{1,7})\r\n\r\n"
 )

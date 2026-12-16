@@ -15,8 +15,11 @@ existing private Tailscale HTTPS connection.
    handoff for this preview. Choose **Confirm idle handoff** and confirm to start.
 3. The first frame arrives after a keyframe. Choose **Stop preview** to finish.
    **View preview** rejoins the running job. A preview ends after five minutes
-   or about 12 seconds after the last viewer disconnects. A new one requires a
+   or about 30 seconds after the last viewer disconnects. A new one requires a
    fresh handoff.
+
+The server waits up to 20 seconds for the first complete image and eight seconds
+for each subsequent frame. A stalled stream ends the job.
 
 The browser displays a 960 × 540 Motion JPEG preview capped at 10 fps.
 Actual frame rate depends on the input and connection. Slow viewers skip frames.

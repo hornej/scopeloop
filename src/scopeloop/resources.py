@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from functools import wraps
 from pathlib import Path
+from types import FunctionType
 from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -252,6 +253,21 @@ class ResourceNotFoundError(ResourceError):
     pass
 
 
+def _same_callback(first: Callable, second: Callable) -> bool:
+    """A helper can recreate its local, stateless lock-only callbacks on each call."""
+    if first is second:
+        return True
+    if isinstance(first, FunctionType) and isinstance(second, FunctionType):
+        return (
+            first.__code__ is second.__code__
+            and first.__globals__ is second.__globals__
+            and first.__closure__ is second.__closure__ is None
+            and first.__defaults__ is second.__defaults__ is None
+            and first.__kwdefaults__ is second.__kwdefaults__ is None
+        )
+    return False
+
+
 class ResourceManager:
     """Single owner of all hardware connections.
 
@@ -299,6 +315,18 @@ class ResourceManager:
             metadata: Optional metadata about the resource.
         """
         if resource_id in self._resources:
+            current = self._resources[resource_id]
+            # A later phase can reuse an idle registration. Never replace a
+            # connection, an owner's lock, or the condition used by waiters.
+            if (
+                current.state == ResourceState.DISCONNECTED
+                and not self.is_locked(resource_id)
+                and current.resource_type == resource_type
+                and current.metadata == (metadata or {})
+                and _same_callback(self._connect_funcs[resource_id], connect_func)
+                and _same_callback(self._disconnect_funcs[resource_id], disconnect_func)
+            ):
+                return
             raise ResourceError(f"Resource already registered: {resource_id}")
 
         self._resources[resource_id] = ResourceInfo(

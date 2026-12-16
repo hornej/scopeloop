@@ -39,7 +39,7 @@ its argument to test submission, disconnection and retrieval.
 * **Operator** adds configured [logic recipes](logic-capture.md) and HMP4040
   status if configured. Supply telemetry alone cannot establish AC ripple.
 * **Engineer** adds [scope recipes](scope-capture.md). Use CH1 through CH4,
-  up to two million explicitly requested points and no input file paths.
+  up to 32 million points and no input file paths.
 * **Admin** is the owner in private configuration. Only this identity can
   manage roles, approve handoffs and run paid analysis. Agents signed in
   under one Tailscale login share its authority. Give each person a separate login.
@@ -49,11 +49,12 @@ The admin can also request a [direct i.MX 95 camera preview](camera.md) with
 the preview. The session retains counts and timing. Video stays in memory.
 
 On configured benches, the owner can also use the [Portal Hub](portal-hub.md)
-for dry output pulses, CAN listening and explicit CAN transmissions. Each
-action requires a separate dashboard handoff. Hub evidence is owner-only.
+for dry output pulses, CAN listening and explicit CAN transmissions. Hub evidence
+is owner-only.
 
 Use `bench_reserve` with a configured resource (scope, logic, camera, portal_hub or supply) and
-1–30 minutes. Use zero minutes to release your hold. Reservations govern this
+1–120 minutes. You can renew a hold during your own job. Use zero minutes to
+release it. Reservations govern this
 service. Cooperative host locks protect actual driver sessions. Local CLI users,
 vendor software and people at the front panel still need a handoff.
 
@@ -62,17 +63,49 @@ Submit a logic job using parameters such as
 Use a real recipe and the metadata fields listed by the server. The owner must
 check the setup and obtain the current operator's explicit idle handoff before
 approving a specific job in the dashboard. Approval starts the job immediately
-or fails if busy. No reusable permission is created. Independent instruments
+or fails if busy. The default approval covers one job. Independent instruments
 can operate concurrently when safe. Each job owns one instrument workflow.
 Keep shared DUT dependencies under one operator. No job can preempt a running
 test. Use `bench_cancel` for pending requests. Removing access cancels
-pending requests that lost authorization.
+pending requests that lost authorization. A waiting job includes a `review_url`
+to open its details directly. Opening the link has no hardware effect.
+
+## Repeat an observation
+
+For an unchanged setup, the owner can choose **Allow 10 identical repeats in
+15 min** when reviewing a request and confirm the idle handoff once. This
+option covers scope noise floor and ripple, Logic captures, supply status,
+and Portal status and listen. Camera, load steps, FIFO drains, output pulses
+and transmissions always require individual review.
+
+After the original completes, choose **Repeat** on the dashboard or use
+`bench_submit` with the original job ID in `bench_status.repeat_handoffs`.
+Only the same login can repeat the original parameters. Check the original
+job and unchanged fixture first. All clients sharing that login share access.
+
+```json
+{"workflow":"logic","request_id":"observation-002","repeat_of":"ORIGINAL_JOB_ID"}
+```
+
+Each request starts one new job immediately if available. Use a fresh request
+ID for each observation and reuse it on a network retry. A busy instrument
+rejects the repeat. Existing waiting jobs stay pending. Each job takes its
+normal leases and produces separate evidence. Keep a multi-step test that
+needs continuous ownership in one controller.
+
+Choose **End repeats** before changing the setup or handing the bench back.
+This leaves a running job alone. A failed job, role change, new handoff on
+the same instrument, release, another user's reservation, expiry or service
+restart also ends the permission. Reservations cannot extend it.
+
+## Analysis
 
 The optional `analyze` workflow takes `evidence` (up to 64,000 UTF-8 bytes)
 and an optional `prompt`. It sends that text to the configured OpenAI project
 and consumes API credits or billing. Only submit approved data. Inputs and
 answers persist locally. The analysis model has no hardware tools. No other
-workflow invokes a model. Raw commands, power changes, firmware operations,
+workflow invokes a model. The request timeout is 180 seconds with no automatic
+retry. Raw commands, power changes, firmware operations,
 safety resets and role management are outside remote MCP.
 
 ## Operations

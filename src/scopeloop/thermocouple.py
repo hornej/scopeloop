@@ -9,6 +9,7 @@ import os
 import time
 import uuid
 from pathlib import Path
+from typing import Annotated
 
 import serial
 import typer
@@ -28,7 +29,7 @@ def strict_json(text):
 
 
 class TemperatureGuard:
-    """No actuation: the owning DUT controller must stop on any exception."""
+    """Strict validation for clients explicitly requiring valid temperature data."""
 
     def __init__(self, device, high_c, stale_s=3.0):
         if isinstance(high_c, bool) or not math.isfinite(high_c) or not 0 < stale_s <= 3:
@@ -46,6 +47,8 @@ class TemperatureGuard:
             )
         if sample.get("fault_mask") != 0 or sample.get("high_limit_c") != self.high_c:
             raise ValueError("Hardware fault or unexpected configured cutoff")
+        if not isinstance(sample.get("faults", {}), dict):
+            raise ValueError("Invalid hardware fault flags")
         if any(sample.get("faults", {}).values()):
             raise ValueError("Hardware fault flags set")
         for key in ("tc_c", "cj_c", "uptime_s"):
@@ -78,6 +81,70 @@ class TemperatureGuard:
             raise ValueError("Temperature data stale/unavailable")
 
 
+class TemperatureMonitor:
+    """Observe faults without interrupting a test; strict stopping is opt-in.
+
+    Raw records and the device latch are never changed. After a continuity fault,
+    validation starts a new sequence baseline on the next sample. Identity and
+    configured-limit mismatches remain errors regardless of the fault policy.
+    """
+
+    def __init__(self, device, high_c, stale_s=3.0, *, stop_on_fault=False):
+        self.guard = TemperatureGuard(device, high_c, stale_s)
+        self.stop_on_fault = stop_on_fault
+        self.last = self.received_at = None
+        self.valid = False
+        self.error = "Temperature data unavailable"
+        self.last_issue = None
+        self.samples = self.invalid_samples = self.issue_events = 0
+
+    def _fault(self, error):
+        if self.valid or self.error != error or self.issue_events == 0:
+            self.issue_events += 1
+        self.valid, self.error, self.last_issue = False, error, error
+        if self.stop_on_fault:
+            raise ValueError(error)
+
+    def accept(self, sample, now):
+        if sample.get("protocol") != PROTOCOL or sample.get("device") != self.guard.device:
+            raise ValueError("Unexpected logger protocol/device")
+        if sample.get("high_limit_c") != self.guard.high_c:
+            raise ValueError("Unexpected configured cutoff")
+        self.last, self.received_at = sample, now
+        self.samples += 1
+        try:
+            self.guard.accept(sample, now)
+        except ValueError as error:
+            self.invalid_samples += 1
+            self.guard = TemperatureGuard(
+                self.guard.device, self.guard.high_c, self.guard.stale_s
+            )
+            self._fault(str(error))
+        else:
+            self.valid, self.error = True, None
+        return sample
+
+    def check_fresh(self, now):
+        if self.received_at is None or not 0 <= now - self.received_at <= self.guard.stale_s:
+            self._fault("Temperature data stale/unavailable")
+        return self.valid
+
+    @property
+    def temperature_c(self):
+        return self.last["tc_c"] if self.valid else None
+
+    def summary(self):
+        return {
+            "fault_policy": "stop" if self.stop_on_fault else "record",
+            "valid": self.valid,
+            "error": self.error,
+            "last_issue": self.last_issue,
+            "samples": self.samples,
+            "invalid_samples": self.invalid_samples,
+            "issue_events": self.issue_events,
+        }
+
+
 class ThermocoupleConnection:
     """Keep one lease for the complete workflow, including recovery verification."""
 
@@ -88,6 +155,7 @@ class ThermocoupleConnection:
         self.serial = None
         self.raw = self.events = None
         self.pending = b""
+        self.temperature_monitor = None
 
     def __enter__(self):
         self.lease.acquire()
@@ -221,6 +289,9 @@ class ThermocoupleConnection:
                 "kind": "thermocouple",
                 "port": self.port,
                 "expected_device": self.device,
+                "temperature": (
+                    self.temperature_monitor.summary() if self.temperature_monitor else None
+                ),
                 "files": files,
                 "limitations": "No calibrated accuracy or DUT power cutoff is provided.",
             }
@@ -230,27 +301,53 @@ class ThermocoupleConnection:
 
 
 @app.command()
-def capture(port: str, device: str, output: Path, high_c: float, seconds: float = 10):
-    """Passive bounded capture; any invalid/stale sample fails immediately."""
+def capture(
+    port: str, device: str, output: Path, high_c: float, seconds: float = 10,
+    stop_on_fault: Annotated[bool, typer.Option("--stop-on-fault")] = False,
+):
+    """Record through sensor faults; --stop-on-fault requires valid temperatures."""
     if not math.isfinite(seconds) or not 0 < seconds <= 3600:
         raise typer.BadParameter("seconds must be in (0, 3600]")
-    guard = TemperatureGuard(device, high_c)
+    monitor = TemperatureMonitor(device, high_c, stop_on_fault=stop_on_fault)
     with ThermocoupleConnection(port, device, output) as connection:
+        connection.temperature_monitor = monitor
         started = time.monotonic()
         end = started + seconds
+        reported = None
+
+        def report():
+            nonlocal reported
+            condition = (monitor.valid, monitor.error)
+            if condition != reported:
+                connection.event("temperature_status", monitor.summary())
+                typer.echo(monitor.error or "Temperature data valid", err=True)
+                reported = condition
+
         while time.monotonic() < end:
-            fresh_deadline = (guard.received_at if guard.received_at is not None else started) + 3
             try:
-                row = connection.read(min(end, fresh_deadline))
+                row = connection.read(min(end, time.monotonic() + 1))
             except TimeoutError:
-                guard.check_fresh(time.monotonic())
-                if time.monotonic() >= end:
-                    break
-                raise
-            if row.get("kind") == "temperature":
-                guard.accept(row, time.monotonic())
-                typer.echo(json.dumps(row, allow_nan=False))
-        guard.check_fresh(time.monotonic())
+                pass
+            else:
+                if row.get("kind") == "temperature":
+                    monitor.accept(row, time.monotonic())
+                    # Preserve raw evidence in serial.bin and rx events. A logger
+                    # may claim valid even after a host-detected sequence gap.
+                    if not monitor.valid:
+                        row = {
+                            **row,
+                            "valid": False,
+                            "tc_c": None,
+                            "cj_c": None,
+                            "host_error": monitor.error,
+                        }
+                    typer.echo(json.dumps(row, allow_nan=False))
+            now = time.monotonic()
+            if monitor.received_at is not None or now - started >= monitor.guard.stale_s:
+                monitor.check_fresh(now)
+                report()
+        monitor.check_fresh(time.monotonic())
+        report()
 
 
 @app.command()

@@ -300,6 +300,44 @@ async def test_master_rejects_changed_settings_selection_limits_and_denial(bench
         assert not any(c.startswith(("OUTP:GEN ", "OUTP:SEL ")) for c in replay.commands)
 
 
+@pytest.mark.parametrize("readback", ["late", "missing", "extra", "partial", "fault"])
+async def test_master_confirms_only_an_all_off_snapshot_once(bench, readback):
+    replay, service = bench
+    replay.master = False
+    service.driver.config.allow_remote_master = True
+    service.driver.config.channels[3] = service.driver.config.channels[2]
+    respond = replay.respond
+    reads = 0
+
+    def delayed(command):
+        nonlocal reads
+        if replay.master and command == "OUTP?":
+            reads += 1
+            if readback == "extra" and replay.selected == 1:
+                return "1"
+            if readback == "partial" and replay.selected == 3:
+                return "0"
+            if readback == "missing" or (readback in ("late", "fault") and reads <= 4):
+                return "0"
+        if command == "SYST:ERR?" and readback == "fault" and reads == 4:
+            return '-100,"Command error"'
+        return respond(command)
+
+    replay.respond = delayed
+    async with service.session() as psu:
+        plan = await psu.master_plan(True, [2, 3])
+        if readback == "late":
+            result = await psu.master_apply(plan["confirmation"], approve=approve_test_plan)
+            assert [row["output_state"] for row in result["channels"]] == [False, True, True, False]
+        else:
+            with pytest.raises(InstrumentError, match="readback|SCPI error"):
+                await psu.master_apply(plan["confirmation"], approve=approve_test_plan)
+            assert not replay.master and not any(replay.outputs.values())
+        assert reads == (8 if readback in ("late", "missing") else 4)
+        assert replay.commands.count("OUTP:GEN 1") == 1
+        assert replay.selected == 3
+
+
 async def test_master_expiry_and_failed_enable_roll_back_staged_channels(bench, monkeypatch):
     replay, service = bench
     service.driver.config.allow_remote_master = True

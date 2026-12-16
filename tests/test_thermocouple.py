@@ -4,7 +4,12 @@ import pytest
 from typer.testing import CliRunner
 
 from scopeloop.cli import app
-from scopeloop.thermocouple import TemperatureGuard, ThermocoupleConnection, strict_json
+from scopeloop.thermocouple import (
+    TemperatureGuard,
+    TemperatureMonitor,
+    ThermocoupleConnection,
+    strict_json,
+)
 from scopeloop.thermocouple_firmware import Thermocouple
 
 
@@ -251,6 +256,122 @@ def test_delayed_delivery_cannot_renew_freshness():
     with pytest.raises(ValueError, match="stale"):
         guard.accept(engine.sample(), 13.1)
     assert guard.received_at == 10 and guard.last is first
+
+
+@pytest.mark.parametrize("change", [
+    {"valid": False, "latched": True, "error": "conversion_timeout",
+     "fault_detail": {"first_registers": [80, 3, 0, 127, 192, 85, 192, 243,
+                                          128, 0, 24, 44, 1, 163, 192, 2]}},
+    {"tc_c": None}, {"tc_c": float("nan")}, {"tc_c": 110},
+    {"fault_mask": 2}, {"faults": {"open_tc": True}},
+    {"boot": "new"}, {"seq": 4},
+])
+def test_monitor_records_faults_and_keeps_invalid_values_unavailable(change):
+    _, engine = fixture()
+    monitor = TemperatureMonitor("test-device", 110)
+    monitor.accept(engine.sample(), 1)
+    row = {**engine.sample(), **change}
+    original = json.dumps(row)
+    monitor.accept(row, 2)
+    assert not monitor.check_fresh(2.5)
+    assert monitor.temperature_c is None
+    assert monitor.last is row and json.dumps(row) == original
+    assert monitor.summary()["invalid_samples"] == 1
+    assert monitor.summary()["fault_policy"] == "record"
+    assert monitor.summary()["last_issue"]
+
+
+def test_monitor_stale_data_and_continuity_recovery():
+    _, engine = fixture()
+    monitor = TemperatureMonitor("test-device", 110)
+    assert not monitor.check_fresh(0)
+    monitor.accept(engine.sample(), 1)
+    assert monitor.temperature_c == 24
+    assert not monitor.check_fresh(4.1)
+    assert monitor.temperature_c is None
+    # The first delayed sample cannot count as a fresh, continuous stream.
+    monitor.accept(engine.sample(), 4.2)
+    assert not monitor.valid
+    monitor.accept(engine.sample(), 4.7)
+    assert monitor.valid and monitor.temperature_c == 24
+    assert monitor.summary()["last_issue"]  # History survives a good sample.
+
+
+@pytest.mark.parametrize("change", [
+    {"device": "wrong"}, {"protocol": "wrong"}, {"high_limit_c": 85},
+])
+def test_advisory_monitor_still_rejects_unexpected_identity_or_profile(change):
+    _, engine = fixture()
+    monitor = TemperatureMonitor("test-device", 110)
+    with pytest.raises(ValueError, match="Unexpected"):
+        monitor.accept({**engine.sample(), **change}, 1)
+
+
+def test_monitor_stop_on_fault_is_explicit():
+    _, engine = fixture()
+    monitor = TemperatureMonitor("test-device", 110, stop_on_fault=True)
+    with pytest.raises(ValueError, match="Logger fault"):
+        monitor.accept({**engine.sample(), "valid": False}, 1)
+    assert monitor.summary()["fault_policy"] == "stop"
+    assert monitor.temperature_c is None
+    with pytest.raises(ValueError, match="stale"):
+        monitor.check_fresh(5)
+
+
+@pytest.mark.parametrize("stop_on_fault", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
+def test_cli_fault_policy_and_bounded_missing_data(monkeypatch, stop_on_fault, missing):
+    from scopeloop import thermocouple
+
+    clock = Clock()
+    _, engine = fixture()
+    rows = [] if missing else [
+        {**engine.sample(), "valid": False, "latched": True,
+         "error": "conversion_timeout"},
+        {**engine.sample(), "valid": False, "latched": True,
+         "error": "conversion_timeout"},
+    ]
+    outcome = {}
+
+    class Connection:
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, kind, error, traceback):
+            outcome.update(summary=self.temperature_monitor.summary(), error=error)
+
+        def event(self, *args):
+            pass
+
+        def read(self, deadline):
+            if rows:
+                clock.sleep(0.5)
+                return rows.pop(0)
+            clock.value = deadline
+            raise TimeoutError("Logger response deadline expired")
+
+    monkeypatch.setattr(thermocouple, "ThermocoupleConnection", Connection)
+    monkeypatch.setattr(thermocouple.time, "monotonic", clock.monotonic)
+    args = ["thermocouple", "capture", "unused", "test-device", "unused", "110",
+            "--seconds", "5"]
+    if stop_on_fault:
+        args.append("--stop-on-fault")
+    result = CliRunner().invoke(app, args)
+    assert (result.exit_code != 0) is stop_on_fault, result.output
+    assert outcome["summary"]["valid"] is False
+    assert outcome["summary"]["issue_events"] >= 1
+    if not stop_on_fault:
+        assert clock.value == 6
+        assert outcome["summary"]["samples"] == (0 if missing else 2)
+        assert "stale/unavailable" in result.output
+        if not missing:
+            for line in result.stdout.splitlines():
+                sample = json.loads(line)
+                assert not sample["valid"] and sample["tc_c"] is sample["cj_c"] is None
+                assert "conversion_timeout" in sample["host_error"]
 
 
 def test_parser_rejects_nonfinite_json_and_replays_split_banner():

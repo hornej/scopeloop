@@ -12,7 +12,7 @@ from scopeloop.config import Config
 from scopeloop.resources import ResourceError
 from scopeloop.saleae_labels import sha256
 from scopeloop.shared import workflows
-from scopeloop.shared.queue import Bench
+from scopeloop.shared.queue import MAX_REPEATS, Bench, repeatable
 from scopeloop.shared.web import make_app
 from scopeloop.shared.workflows import Analyst, RequestError, Workflows
 
@@ -140,6 +140,13 @@ async def test_portal_hub_approval_and_evidence(config, tmp_path, monkeypatch):
         params = {"action": "listen", "bitrate": 500000}
         job = b.submit(OWNER, name, params, "listen-1")
         assert job["state"] == "waiting" and not calls
+        pulse = b.submit(OWNER, name, {
+            "action": "pulse", "channel": 1, "duration_ms": 10, "confirm": True,
+        })
+        with pytest.raises(RequestError, match="Repeats"):
+            b.review(OWNER, pulse["id"], allow_repeats=True)
+        assert not calls and not pulse["repeatable"]
+        b.cancel(OWNER, pulse["id"])
         b.review(OWNER, job["id"])
         await b.tasks[name]
         done = b.submit(OWNER, name, params, "listen-1")
@@ -216,11 +223,139 @@ async def test_permissions_holds_and_handoff(bench):
             bench.review(OWNER, job)
 
 
-async def test_durable_queue_no_physical_replay(bench, tmp_path, flows):
+def test_mcp_repeat_uses_reviewed_parameters_and_human_choice(client, bench, monkeypatch):
+    calls = []
+
+    async def fake_capture(kind, params, *args):
+        calls.append((kind, params))
+        return {}
+
+    monkeypatch.setattr(bench.flows, "run", fake_capture)
+
+    def submit(**kwargs):
+        args = {"workflow": "logic", **kwargs}
+        return rpc(client, "tools/call", {"name": "bench_submit", "arguments": args})
+
+    def completed(job):
+        for _ in range(200):
+            if client.get("/jobs/" + job, headers=AUTH).json()["state"] == "complete":
+                return
+            time.sleep(0.02)
+        pytest.fail("Mock capture did not finish")
+
+    first = submit(request_id="original", parameters=LOGIC)["structuredContent"]
+    job = first["id"]
+    assert first["repeatable"] and first["review_url"] == f"{ORIGIN}/#job={job}"
+    assert submit(request_id="early", repeat_of=job)["isError"]
+    body = {"action": "approve", "job": job, "allow_repeats": True}
+    assert client.post("/action", headers=ACTION, json=body).status_code == 400
+    body["idle_handoff"] = True
+    assert client.post("/action", headers=ACTION, json=body).status_code == 200
+    completed(job)
+    again = submit(request_id="next", repeat_of=job)["structuredContent"]
+    completed(again["id"])
+    assert first["parameters"] == again["parameters"] and calls[0] == calls[1]
+    handoff = client.get("/status", headers=AUTH).json()["repeat_handoffs"]["logic"]
+    assert handoff["remaining"] == MAX_REPEATS - 1
+    assert "deadline" not in handoff
+    end = {"action": "end_repeats", "job": job}
+    assert client.post("/action", headers=ACTION, json=end).status_code == 200
+    assert submit(request_id="next", repeat_of=job)["structuredContent"]["id"] == again["id"]
+    assert submit(request_id="closed", repeat_of=job)["isError"]
+    assert len(calls) == 2
+
+
+async def test_repeats_bounded_no_takeover_or_batch_start(bench, monkeypatch):
+    async def capture(*args):
+        return {}
+
+    monkeypatch.setattr(bench.flows, "run", capture)
+    async with bench.serve():
+        bench.set_role(OWNER, OTHER, "engineer")
+        job = bench.submit(OTHER, "scope", SCOPE)["id"]
+        with pytest.raises(RequestError):
+            bench.review(OTHER, job, allow_repeats=True)
+        bench.review(OWNER, job, allow_repeats=True)
+        with pytest.raises(RequestError):
+            bench.reserve(OWNER, "scope", 0)
+        with pytest.raises(RequestError):
+            bench.reserve(OTHER, "scope", 121)
+        bench.reserve(OTHER, "scope", 120)
+        await bench.tasks["scope"]
+        pending = bench.submit(OTHER, "scope", SCOPE)
+        assert pending["state"] == "waiting"
+        with pytest.raises(RequestError):
+            bench.submit(OWNER, "scope", {}, "admin", repeat_of=job)
+        with pytest.raises(RequestError):
+            bench.submit(OTHER, "scope", {**SCOPE, "channel": "CH2"}, "diff", repeat_of=job)
+        with pytest.raises(RequestError):
+            bench.submit(OTHER, "logic", {}, "wrong", repeat_of=job)
+        for i in range(MAX_REPEATS):
+            run = bench.submit(OTHER, "scope", {}, str(i), repeat_of=job)
+            assert run["state"] == "running"
+            assert bench.submit(OTHER, "scope", {}, str(i), repeat_of=job)["id"] == run["id"]
+            with pytest.raises(RequestError):
+                bench.submit(OTHER, "scope", {}, "busy", repeat_of=job)
+            await bench.tasks["scope"]
+        with pytest.raises(RequestError):
+            bench.submit(OTHER, "scope", {}, "extra", repeat_of=job)
+        assert not bench.status(OTHER)["repeat_handoffs"]
+        assert bench.detail(OWNER, pending["id"])["state"] == "waiting"
+
+
+@pytest.mark.parametrize("reason", ["time", "role", "release", "another", "failure", "one"])
+async def test_observation_handoff_ends(bench, monkeypatch, reason):
+    async def capture(*args):
+        if reason == "failure":
+            raise TimeoutError
+        return {}
+
+    monkeypatch.setattr(bench.flows, "run", capture)
+    async with bench.serve():
+        bench.set_role(OWNER, OTHER, "engineer")
+        job = bench.submit(OTHER, "logic", LOGIC)["id"]
+        bench.review(OWNER, job, allow_repeats=reason != "one")
+        with pytest.raises(RequestError):
+            bench.reserve(OWNER, "logic", 5)
+        await bench.tasks["logic"]
+        if reason == "time":
+            bench.handoffs["logic"].deadline = 0
+        elif reason == "role":
+            bench.set_role(OWNER, OTHER, "operator")
+        elif reason == "release":
+            bench.reserve(OTHER, "logic", 0)
+        elif reason == "another":
+            bench.review(OWNER, bench.submit(OWNER, "logic", LOGIC)["id"])
+            await bench.tasks["logic"]
+        assert not bench.status(OTHER)["repeat_handoffs"]
+        with pytest.raises(RequestError):
+            bench.submit(OTHER, "logic", {}, "later", repeat_of=job)
+
+
+def test_repeat_policy_is_restricted_to_observations():
+    for kind in ("logic", "supply"):
+        assert repeatable(kind, {})
+    for kind in ("camera", "replay", "analyze"):
+        assert not repeatable(kind, {})
+    for action in ("pulse", "send", "bus_read"):
+        assert not repeatable("portal_hub", {"action": action})
+    for action in ("listen", "status"):
+        assert repeatable("portal_hub", {"action": action})
+    assert not repeatable("scope", {"kind": "load_step"})
+
+
+async def test_durable_queue_no_physical_replay(bench, tmp_path, flows, monkeypatch):
+    async def capture(*args):
+        return {}
+
+    monkeypatch.setattr(flows, "run", capture)
     async with bench.serve():
         with pytest.raises(ResourceError):
             async with Bench(tmp_path, OWNER, flows).serve():
                 pytest.fail("Duplicate service started")
+        original = bench.submit(OWNER, "logic", LOGIC)["id"]
+        bench.review(OWNER, original, allow_repeats=True)
+        await bench.tasks["logic"]
         saved = bench.submit(OWNER, "logic", LOGIC)["id"]
         crashed = bench.submit(OWNER, "scope", SCOPE)["id"]
         with bench.db:
@@ -228,6 +363,9 @@ async def test_durable_queue_no_physical_replay(bench, tmp_path, flows):
         queued = bench.submit(OWNER, "replay", {})["id"]
     next_bench = Bench(tmp_path, OWNER, flows)
     async with next_bench.serve():
+        assert not next_bench.status(OWNER)["repeat_handoffs"]
+        with pytest.raises(RequestError):
+            next_bench.submit(OWNER, "logic", {}, "resume", repeat_of=original)
         assert next_bench.detail(OWNER, saved)["state"] == "waiting"
         assert next_bench.detail(OWNER, crashed)["state"] == "interrupted"
         async with asyncio.timeout(10):
@@ -268,7 +406,7 @@ async def test_independent_work_and_no_takeover(bench, monkeypatch):
     [
         ("scope", {**SCOPE, "noise_floor_manifest": "private.json"}),
         ("scope", {**SCOPE, "channel": "CH1;bad"}),
-        ("scope", {**SCOPE, "points": 9000000}),
+        ("scope", {**SCOPE, "points": 32000001}),
         ("logic", {**LOGIC, "output_root": "elsewhere"}),
         ("logic", {"recipe": "test", "metadata": {}}),
         ("analyze", {"evidence": "abc", "model": "other"}),
@@ -280,6 +418,21 @@ async def test_independent_work_and_no_takeover(bench, monkeypatch):
 def test_inputs_fail_closed(flows, kind, params):
     with pytest.raises(RequestError):
         flows.validate(kind, params)
+
+
+def test_full_scope_record_limits_and_optional_metadata(flows):
+    recipe = dict(SCOPE, points=32_000_000)
+    del recipe["limitations"]
+    parsed = flows.validate("scope", recipe)
+    assert parsed["timeout"] == 30 and parsed["limitations"] == []
+    assert parsed["points"] == flows.registry["scope"]["max_points"]
+    assert flows.validate("scope", dict(recipe, timeout=2))["timeout"] == 2
+    with pytest.raises(RequestError, match="timeout"):
+        flows.validate("scope", dict(recipe, timeout=301))
+    with pytest.raises(RequestError, match="fixture"):
+        flows.validate("logic", {"recipe": "test"})
+    flows.registry["logic"]["recipes"]["test"] = []
+    assert flows.validate("logic", {"recipe": "test"})["metadata"] == {}
 
 
 async def test_evidence_validation_and_cleanup(monkeypatch, bench, tmp_path):

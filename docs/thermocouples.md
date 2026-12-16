@@ -2,8 +2,10 @@
 
 The dedicated CircuitPython logger reports Type K temperatures at approximately
 2 Hz. It provides measurement validity and hardware temperature thresholds,
-**not a physical power cutoff or calibrated temperature accuracy**. A DUT
-controller must stop its load on invalid/stale data and require explicit re-arming.
+**not a physical power cutoff or calibrated temperature accuracy**. Sensor faults
+are advisory by default: capture and unrelated bench operation continue while
+temperature is marked unavailable. Tests that require valid temperature data
+must explicitly select stop-on-fault behavior in their owning controller.
 
 ## Firmware and private configuration
 
@@ -30,7 +32,7 @@ Before deployment, obtain the instrument owner's idle handoff, preserve existing
 files/hashes, and check that no other workflow owns the port. Do not change a
 shared USB hub or power-cycle the board as part of deployment. Code and profile
 changes require an explicit logger reload, followed by identity, threshold,
-fault, sequence and fresh-conversion checks before any load resumes.
+fault, sequence and fresh-conversion checks before treating temperature as valid.
 
 ## Capture and diagnostics
 
@@ -46,8 +48,17 @@ scopeloop thermocouple capture "$PORT" "$DEVICE_ID" evidence/capture-01 85 --sec
 scopeloop thermocouple diagnose "$PORT" "$DEVICE_ID" evidence/diagnostic-01
 ~~~
 
-Capture is passive and fails on invalid data, a changed cutoff/device/boot,
-nonfinite values, sequence gaps or more than three seconds without fresh samples.
+Capture is passive and continues through invalid/latched sensor readings,
+nonfinite or missing temperature fields, changed boot/sequence, and more than
+three seconds without fresh samples. These produce `temperature_status` events
+and visible warnings; invalid values are never presented as valid temperature.
+Raw records, including fault IDs and register snapshots, remain unchanged.
+For invalid samples the CLI prints `valid: false`, null temperature fields and
+a `host_error`. The original bytes and decoded record remain in the bundle.
+After a continuity fault, the next sample starts a new sequence baseline.
+Device/protocol or configured-limit mismatches and malformed transport data still
+fail the capture. Add `--stop-on-fault` to fail immediately on temperature faults
+or stale data when a test explicitly requires temperature monitoring.
 Diagnostics send an in-band JSON status request. There is no Ctrl-C/REPL probing
 and no automatic reboot. Old logger firmware supports passive capture but lacks
 the new diagnostic/recovery commands.
@@ -59,8 +70,11 @@ Uncorrelated console-parser errors are retained in raw/timeline evidence; they
 cannot satisfy a command acknowledgement or a temperature-validity check.
 
 Bundles contain original serial bytes, ScopeLoop timeline events and an artifact
-hash manifest compatible with validate_bundle. Failed operations retain their
-evidence and are marked failed. Host UTC describes receipt; sample uptime_s
+hash manifest compatible with validate_bundle. The manifest's `temperature`
+section records the policy, current validity, last issue and invalid-sample count.
+A `complete` capture means acquisition finished; it does not certify healthy
+temperature data. Failed operations retain their evidence and are marked failed.
+Host UTC describes receipt; sample uptime_s
 and host monotonic timestamps describe timing. A correct calendar clock is not
 assumed on a remote instrument host.
 
@@ -70,6 +84,10 @@ The first fault is latched immediately. Records include a fault ID, actual and
 expected configuration values and a register snapshot. Configuration is checked
 before and after a conversion. A transient clearing on its own does **not**
 make later samples valid.
+
+A latched fault does not block capture or unrelated tests and does not require
+recovery before continuing them. Recovery is needed only to restore valid
+temperature measurements. No automatic reset, DUT shutdown or re-arm occurs.
 
 After the owner stops the DUT load and confirms the fixture is idle, use the
 current boot and fault ID from diagnostics:
@@ -86,7 +104,10 @@ clearing its latch. A hardware fault, cutoff, conversion timeout or SPI failure
 during verification keeps it invalid. Stale tokens and concurrent recovery
 requests are rejected. Original fault evidence is retained after recovery.
 
-For embedded clients, use ThermocoupleConnection and TemperatureGuard inside
-the owning test's session/resource workflow. Hold the connection across the
-whole test. A successful recovery never resumes RF, enables a rail or closes a
-relay. Hardware fault events must still produce the controller's stop action.
+For embedded clients, use `ThermocoupleConnection` and `TemperatureMonitor`
+inside the owning test's session/resource workflow. The monitor records faults
+by default; call `check_fresh()` regularly and use `temperature_c`, which is
+`None` while invalid. Select `stop_on_fault=True` for strict operation, or use
+the existing strict `TemperatureGuard` API directly. Neither API actuates a DUT.
+Hold the connection across the whole test. A successful recovery never resumes
+RF, enables a rail or closes a relay.

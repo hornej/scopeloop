@@ -105,6 +105,8 @@ async def test_no_takeover_or_saved_video(bench, monkeypatch):
             bench.submit(OWNER, "camera", {"host": "other"})
         job = bench.submit(OWNER, "camera", {})["id"]
         assert bench.detail(OWNER, job)["state"] == "waiting"
+        with pytest.raises(RequestError, match="Repeats"):
+            bench.review(OWNER, job, allow_repeats=True)
         start.assert_not_called()
         bench.review(OWNER, job)
         task = bench.tasks["camera"]

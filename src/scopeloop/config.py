@@ -43,6 +43,7 @@ class OscilloscopeConfig(BaseModel):
     connection: str | None = None  # sigrok connection string
     expected_serial: str | None = None
     discovery_subnet: str | None = None
+    timeout_seconds: float = Field(default=30, gt=0, le=300, allow_inf_nan=False)
     probes: dict[str, ProbeConfig] = Field(default_factory=dict)
 
     @model_validator(mode="after")

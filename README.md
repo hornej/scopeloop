@@ -11,6 +11,8 @@ It serves a private dashboard and Streamable HTTP MCP over Tailscale. Named user
 can request reviewed captures, reserve resources, run a synthetic self-test and
 retrieve evidence from any authorized client. The host can optionally analyze
 selected text using its own OpenAI project. Local CLI and stdio MCP remain available.
+For repeated observations on an unchanged setup, the owner can approve a short
+[series of identical requests](docs/shared-server.md#repeat-an-observation).
 
 ## Bench workflows
 

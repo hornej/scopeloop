@@ -20,6 +20,11 @@ from scopeloop.scpi import integer, number
 
 logger = logging.getLogger(__name__)
 
+# DAT2 contains one signed byte per point. Use the same bound for an
+# explicit transfer limit and a full record (NP,0).
+MAX_WAVEFORM_POINTS = 32_000_000
+DEFAULT_TRIGGER_TIMEOUT = 30.0
+
 
 @dataclass
 class WaveformData:
@@ -424,7 +429,7 @@ class SiglentSDS1000X(Instrument):
             raise InstrumentError(f"Requested {mode}, instrument returned {actual}")
 
     @serialized
-    async def wait_for_trigger(self, timeout: float = 10.0) -> bool:
+    async def wait_for_trigger(self, timeout: float = DEFAULT_TRIGGER_TIMEOUT) -> bool:
         if self._armed_at is None:
             raise InstrumentError("No acquisition was armed by this connection")
         if not math.isfinite(timeout) or timeout <= 0:
@@ -451,7 +456,7 @@ class SiglentSDS1000X(Instrument):
         points: int | None = None,
         *,
         acquisition: str = "auto",
-        timeout: float = 10.0,
+        timeout: float = DEFAULT_TRIGGER_TIMEOUT,
     ) -> WaveformData:
         """Acquire AUTO, arm SINGLE, or finish this connection's armed shot.
 
@@ -460,9 +465,9 @@ class SiglentSDS1000X(Instrument):
         """
         ch = self._normalize_channel(channel)
         if points is not None and (
-            isinstance(points, bool) or not isinstance(points, int) or points <= 0
+            type(points) is not int or not 0 < points <= MAX_WAVEFORM_POINTS
         ):
-            raise ValueError("points must be a positive integer")
+            raise ValueError(f"points must be an integer from 1 through {MAX_WAVEFORM_POINTS}")
         if acquisition not in {"auto", "single", "armed"}:
             raise ValueError("acquisition must be auto, single, or armed")
         info = await self.get_info()
@@ -764,7 +769,7 @@ class SiglentSDS1000X(Instrument):
                 if not length.isdigit():
                     raise InstrumentError("Invalid block byte count")
                 size = int(length)
-                if not 0 < size <= 32_000_000:
+                if not 0 < size <= MAX_WAVEFORM_POINTS:
                     raise InstrumentError(f"Invalid or empty waveform length: {size}")
                 payload = await self._reader.readexactly(size)
                 # Manufacturer specifies LF LF. CR LF is accepted as a transport variant.

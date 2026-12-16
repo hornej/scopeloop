@@ -94,6 +94,11 @@ selected channel, changed setpoint, expired/reused request, or exceeded project 
 requires a new review. Master-off affects every selected channel and requires the same
 approval process. Software rechecks before writing and reports the actual outputs
 afterward. If transport fails during a write, inspect the supply before retrying.
+On a fresh master enable, if the master reports on and every output reports
+off, the driver checks SCPI errors and revalidates the master, selections and
+setpoints before one more status snapshot. It sends the enable only once.
+Partial or unexpected outputs fail immediately. A persistent mismatch still
+fails and triggers the existing rollback when communication permits.
 The host lease coordinates ScopeLoop clients. Keep front-panel and other raw SCPI
 clients idle while applying the reviewed change.
 

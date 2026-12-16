@@ -4,6 +4,18 @@ These observations from a December 2026 bench session apply to tests that combin
 
 ## Before power
 
+Separate expected behavior, advisory checks and hard stops in the plan. Record
+which component enforces each limit. For example, a predicted input current at
+a load step is useful for comparison. Treating the prediction as a hard ceiling
+can stop a sweep on normal variation. Use the approved equipment and DUT limits
+for protection. Include measurement uncertainty, phase and settling time when
+evaluating a target. Keep immediate protection active during transitions.
+
+When a test stops, report the exact check, measurement, units, phase and source
+file. Review the private worker and the supervisor plan separately. A ScopeLoop
+upgrade leaves their explicit limits in place. Do not edit a previously approved
+worker or reuse its authorization for a changed plan.
+
 - Follow [bench ownership](bench-operations.md). Use one owner on the instrument host for the full run, including shutdown and verification. Retain the existing resource manager and driver leases. Confirm the exact device, handoff, allowed operations and physical cutoff arrangements.
 - Record the supply master, selected channels, individual output states, measured volts and amps, limits and any independent supplies. A master switch and channel selection are different states. Check load input, setpoint, mode, range and terminal voltage. Save the original scope configuration.
 - Check the entire proposed sweep against each instrument range in advance. For a range change on a load that requires it, disable the load input, verify zero current, select and verify the range, then confirm mode and setpoint again before enabling. Include the range-dependent readback uncertainty.

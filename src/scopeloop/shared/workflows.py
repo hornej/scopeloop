@@ -10,10 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from scopeloop.config import Config
 from scopeloop.evidence import validate_bundle
+from scopeloop.instruments.siglent_scope import DEFAULT_TRIGGER_TIMEOUT, MAX_WAVEFORM_POINTS
 from scopeloop.logic import LogicCaptureService
 from scopeloop.portal_hub import ACTIONS, BOARD, configured_hub, run_hub
 from scopeloop.power import PowerSupplyService
@@ -32,7 +33,7 @@ class RequestError(ValueError):
 class LogicRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     recipe: str
-    metadata: dict
+    metadata: dict = Field(default_factory=dict)
     native_labels: bool = False
 
 
@@ -58,7 +59,7 @@ class Analyst:
             api_key=key,
             project=self.project,
             base_url="https://api.openai.com/v1",
-            timeout=60,
+            timeout=180,
             max_retries=0,
         ) as client:
             response = await client.responses.create(
@@ -89,7 +90,10 @@ class Workflows:
                 "type": instruments.oscilloscope.type,
                 "channels": ["CH1", "CH2", "CH3", "CH4"],
                 "kinds": ["noise_floor", "ripple", "load_step"],
-                "required": ["kind", "signal", "probe", "connection", "ground", "limitations"],
+                "required": ["kind", "signal", "probe", "connection", "ground"],
+                "max_points": MAX_WAVEFORM_POINTS,
+                "default_timeout_s": DEFAULT_TRIGGER_TIMEOUT,
+                "max_timeout_s": 300,
                 "load_step_requires": ["before_window", "after_window", "settling_band_v"],
             }
         logic = instruments.logic_analyzer
@@ -123,12 +127,10 @@ class Workflows:
                 raise RequestError("Input too large")
             if kind == "scope":
                 recipe = ScopeRecipe.model_validate(params)
-                if (
-                    recipe.noise_floor_manifest is not None
-                    or not re.fullmatch(r"CH[1-4]", recipe.channel)
-                    or (recipe.points or 0) > 2_000_000
+                if recipe.noise_floor_manifest is not None or not re.fullmatch(
+                    r"CH[1-4]", recipe.channel
                 ):
-                    raise RequestError("Use CH1–CH4, up to 2M points and no filesystem paths")
+                    raise RequestError("Use CH1–CH4 and no filesystem paths")
                 return recipe.model_dump(mode="json")
             if kind == "logic":
                 request = LogicRequest.model_validate(params)
@@ -155,6 +157,13 @@ class Workflows:
             return {}
         except RequestError:
             raise
+        except ValidationError as e:
+            # Report the fields to correct without echoing submitted evidence or values.
+            errors = e.errors(include_input=False, include_url=False, include_context=False)
+            messages = [
+                f"{'.'.join(map(str, err['loc'])) or kind}: {err['msg']}" for err in errors[:5]
+            ]
+            raise RequestError("Invalid parameters: " + ", ".join(messages)) from e
         except (TypeError, ValueError, RecursionError) as e:
             raise RequestError("Invalid workflow parameters") from e
 

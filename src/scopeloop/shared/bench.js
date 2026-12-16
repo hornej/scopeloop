@@ -71,12 +71,30 @@ function instrument(kind, info) {
             const j=job||await change("submit",{workflow:kind,parameters:{},request_id:crypto.randomUUID()});
             await details(j.id);
         },"primary"));
-    } else if(info.allowed && (mine || (!hold && !active))) {
-        foot.append(button(mine?"Release":"Reserve 15 min",()=>change("reserve",{resource:kind,minutes:mine?0:15})));
+    } else if(info.allowed && (mine || (!hold && (!active || active.owner===state.login)))) {
+        const duration=options([["",mine?"Change hold":"Reserve…"],...[15,30,60,state.max_reservation_minutes].map(n=>[n,n+" min"])]);
+        duration.setAttribute("aria-label", "Reserve "+names[kind]);
+        if(mine) duration.add(new Option("Release","0"));
+        duration.onchange=async()=>{
+            if(!duration.value) return;
+            duration.disabled=true;
+            try { await change("reserve",{resource:kind,minutes:Number(duration.value)}); }
+            catch(e) { report(e.message); }
+            finally { duration.disabled=false; duration.value=""; }
+        };
+        foot.append(duration);
     }
     card.append(head,foot);
     if(hold) card.append(el("p",hold.owner+" until "+date(hold.until)));
     if(active) card.append(el("p","Running for "+active.owner));
+    const handoff=state.repeat_handoffs[kind];
+    if(handoff) {
+        const actions=el("div",undefined,"bar");
+        card.append(el("p",handoff.owner+" · "+handoff.remaining+" repeats left until "+date(handoff.until)));
+        if(!active && handoff.owner===state.login) actions.append(button("Repeat…",()=>details(handoff.job)));
+        actions.append(button("End repeats",()=>change("end_repeats",{job:handoff.job})));
+        card.append(actions);
+    }
     return card;
 }
 function renderJobs() {
@@ -106,7 +124,9 @@ async function refresh() {
         $("access").hidden=state.role!=="admin";
         $("instruments").replaceChildren(...Object.entries(state.workflows).filter(([,v])=>v.handoff_required).map(([k,v])=>instrument(k,v)));
         renderJobs();
-        if(firstLoad && location.hash==="#camera" && $("camera")) {
+        if(firstLoad && /^#job=[0-9a-f]{32}$/.test(location.hash)) {
+            await details(location.hash.slice(5));
+        } else if(firstLoad && location.hash==="#camera" && $("camera")) {
             const pending=state.jobs.find(j=>j.kind==="camera" && j.state==="waiting");
             if(pending) await details(pending.id);
             else $("camera").scrollIntoView({block:"nearest"});
@@ -154,16 +174,17 @@ function newJob() {
             input.append(field("Scope recipe (JSON)",recipe));
         } else if(k==="portal_hub") {
             const examples={
-                status:{},listen:{bitrate:500000,data_bitrate:2000000,duration_ms:1000,limit:128},
+                status:{},bus_read:{},listen:{bitrate:500000,data_bitrate:2000000,duration_ms:1000,limit:128},
                 pulse:{channel:1,duration_ms:100,confirm:false},
                 send:{bitrate:500000,can_id:null,data:"",extended:false,fd:false,brs:false,confirm:false}
             };
-            choice=options([["status","Check firmware"],["listen","Listen to CAN"],["pulse","Pulse a dry output"],["send","Transmit a CAN frame"]]);
+            choice=options([["status","Check firmware"],["listen","Listen to CAN"],["bus_read","Read open CAN stream"],["pulse","Pulse a dry output"],["send","Transmit a CAN frame"]]);
             const note=el("p","","note");
             choice.onchange=()=>{
                 recipe.value=JSON.stringify(examples[choice.value],null,2);
                 note.textContent=({
                     status:"Checks driver readiness. No relay or CAN action.",
+                    bus_read:"Consume one queued batch from an existing stream. Check that the owner has handed it over.",
                     listen:"Listen only. Set both rates in bit/s. Frames are saved in result.json.",
                     pulse:"Dry outputs 1–3 only. Verify the load and set confirm to true to request a pulse of 1–2000 ms.",
                     send:"Enter a decimal CAN ID and hex data. Verify the bus and set confirm to true. The controller may retry."
@@ -222,13 +243,27 @@ async function details(id) {
         actions.append(button("Stop preview",()=>change("stop_preview",{job:id}),"primary"));
     if(["waiting","queued"].includes(j.state)&&(j.owner===state.login||state.role==="admin"))
         actions.append(button("Cancel job",()=>change("cancel",{job:id})));
-    if(j.state==="waiting"&&state.role==="admin")
-        actions.append(button("Confirm idle handoff…",async()=>{
-            if(confirm("I have an explicit handoff from the current bench owner. The setup is verified and idle for this specific job. Start it now?")) {
-                await change("approve",{job:id,idle_handoff:true});
+    const handoff=state.repeat_handoffs[j.kind];
+    if(j.state==="complete" && handoff?.job===id && handoff.owner===state.login) {
+        const request_id=crypto.randomUUID();
+        actions.append(button("Repeat this observation",async()=>{
+            const next=await change("submit",{workflow:j.kind,parameters:{},repeat_of:id,request_id});
+            await details(next.id);
+        },"primary"));
+    }
+    if(j.state==="waiting"&&state.role==="admin") {
+        const repeat=options([["once","This job only"],["series","Allow "+state.repeat_limit+" identical repeats in "+state.repeat_seconds/60+" min"]]);
+        if(j.repeatable) {
+            pane.append(field("Idle handoff for "+j.owner,repeat));
+            pane.append(el("p","Confirm that the current bench owner has handed over the idle setup for the selected work. End repeats if the setup changes.","note"));
+        }
+        actions.append(button(j.repeatable?"Confirm idle and start":"Confirm idle handoff…",async()=>{
+            if(j.repeatable || confirm("I have the current owner’s idle handoff for this job only. Start now?")) {
+                await change("approve",{job:id,idle_handoff:true,allow_repeats:j.repeatable && repeat.value==="series"});
                 if(camera) await details(id);
             }
         },"primary"));
+    }
     pane.append(actions);
 }
 function access(){
@@ -262,4 +297,9 @@ $("modal").onclose=()=>{
         selected=null;
     }
 };
+window.addEventListener("hashchange",()=>{
+    if(state && /^#job=[0-9a-f]{32}$/.test(location.hash)) {
+        details(location.hash.slice(5)).catch(e=>report(e.message));
+    }
+});
 refresh(); setInterval(refresh,4000);

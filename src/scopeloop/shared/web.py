@@ -96,9 +96,10 @@ def make_app(bench: Bench, host: str):
         "ScopeLoop",
         stateless_http=True,
         json_response=True,
-        instructions="Read bench_status first. Submit once with a unique request_id, then poll "
-        "bench_job. A waiting job needs a human idle handoff on the dashboard. Never approve "
-        "it yourself. Analysis spends the host's project credits. Use only when requested.",
+        instructions="Read bench_status first. Use an active repeat_handoff for an identical "
+        "requested observation with repeat_of. Otherwise submit once, then poll bench_job. "
+        "A waiting job needs a human idle handoff. Share its review_url once, never approve "
+        "it yourself. Continue independent offline work. Paid analysis only on request.",
         max_request_body_size=MAX_BYTES,
         transport_security=TransportSecuritySettings(
             allowed_hosts=[host, host + ":443"], allowed_origins=["https://" + host]
@@ -111,6 +112,8 @@ def make_app(bench: Bench, host: str):
 
     def detail(login, job):
         data = bench.detail(login, job)
+        if data["state"] == "waiting":
+            data["review_url"] = f"{base}/#job={job}"
         files = data.get("result", {}).get("files", {})
         if files:
             data["downloads"] = {
@@ -135,11 +138,18 @@ def make_app(bench: Bench, host: str):
 
     @mcp.tool()
     async def bench_submit(
-        ctx: Context, workflow: str, request_id: str, parameters: dict | None = None
+        ctx: Context,
+        workflow: str,
+        request_id: str,
+        parameters: dict | None = None,
+        repeat_of: str | None = None,
     ) -> dict[str, Any]:
         """Queue one job. Use a unique request_id and reuse it only for retries.
-        replay: {} (offline, no hardware). logic: {recipe,metadata,native_labels?}.
-        scope: {kind,channel,signal,probe,connection,ground,limitations} using a ScopeRecipe
+        To repeat a completed observation under the same login and unchanged setup, supply
+        the original job ID from bench_status.repeat_handoffs as repeat_of, omit parameters
+        and use a fresh request_id. No automatic retries or changed settings.
+        replay: {} (offline, no hardware). logic: {recipe,metadata?,native_labels?}.
+        scope: {kind,channel?,signal,probe,connection,ground,limitations?,points?,timeout?}
         without input paths. supply: {} reads status. camera: {} requests a private dashboard
         preview (admin only, no recording). Hardware waits for manual handoff.
         portal_hub (admin only) uses action and the fields in workflows.portal_hub.actions.
@@ -147,7 +157,9 @@ def make_app(bench: Bench, host: str):
         analyze: {evidence,prompt?} explicitly sends text to OpenAI, admin only, billable.
         Only submit workflows marked allowed by bench_status.
         """
-        return bench.submit(caller(ctx), workflow, parameters or {}, request_id)
+        login = caller(ctx)
+        job = bench.submit(login, workflow, parameters or {}, request_id, repeat_of=repeat_of)
+        return detail(login, job["id"])
 
     @mcp.tool()
     async def bench_cancel(ctx: Context, job_id: str) -> dict[str, Any]:
@@ -156,7 +168,7 @@ def make_app(bench: Bench, host: str):
 
     @mcp.tool()
     async def bench_reserve(ctx: Context, resource: str, minutes: int) -> dict[str, Any]:
-        """Reserve scope, logic, portal_hub, camera or supply for 1–30 minutes. Use 0 to release.
+        """Reserve scope, logic, portal_hub, camera or supply for 1–120 minutes. Use 0 to release.
         This schedules access within the service. It cannot authorize a live job.
         """
         return bench.reserve(caller(ctx), resource, minutes)
@@ -202,10 +214,18 @@ def make_app(bench: Bench, host: str):
                 result = bench.set_role(login, body["login"], body["role"])
             elif kind == "submit":
                 result = bench.submit(
-                    login, body["workflow"], body["parameters"], body["request_id"]
+                    login,
+                    body["workflow"],
+                    body["parameters"],
+                    body["request_id"],
+                    repeat_of=body.get("repeat_of"),
                 )
             elif kind == "approve" and body.get("idle_handoff") is True:
-                result = bench.review(login, body["job"])
+                result = bench.review(
+                    login, body["job"], allow_repeats=body.get("allow_repeats", False)
+                )
+            elif kind == "end_repeats":
+                result = bench.end_repeats(login, body["job"])
             elif kind == "cancel":
                 result = bench.cancel(login, body["job"])
             elif kind == "stop_preview":
