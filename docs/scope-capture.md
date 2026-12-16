@@ -33,6 +33,13 @@ before capture. Only SAMPLING acquisition is currently supported; averaging,
 peak detect, interpolation, math traces and other models need separate validation.
 The driver does not operate the DUT or electronic load. `points` requests at most
 that many points from the start of the record; omit it for a full transfer.
+The DAT2 decoder accepts up to 32 million one-byte points. The instrument can
+return fewer depending on its settings. Check the returned record length.
+The per-trigger wait defaults to 30 seconds and the recipe accepts up to 300
+seconds. Set `instruments.oscilloscope.timeout_seconds` in private configuration
+to change the separate connection and command timeout (default 30 seconds).
+Omitting `limitations` starts with an empty list. The acquisition still appends
+observed limitations, including clipping and missing noise-floor evidence.
 
 ## Freshness and transport
 

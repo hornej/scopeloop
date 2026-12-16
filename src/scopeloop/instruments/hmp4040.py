@@ -385,8 +385,21 @@ class HMP4040(Instrument):
             if await self._output_state("OUTP:GEN?") != enabled:
                 raise InstrumentError("Unexpected master readback")
             rows = (await self.status())["channels"]
-            if any(r["output_state"] != (enabled and r["channel"] in channels) for r in rows):
-                raise InstrumentError("Unexpected channel output readback")
+            # One observed reply shape after a fresh enable was GEN=1 with
+            # every OUTP? still zero. Confirm once, without resending a switch
+            # command. Never wait through a partial or unrequested enable.
+            if enabled and not plan["master_before"] and not any(r["output_state"] for r in rows):
+                await self._check_error()
+                expected = {**plan, "master_before": True, "selected_before": channels}
+                if await self._master_plan(True, channels) != expected:
+                    raise InstrumentError("Master or setpoints changed during output verification")
+                rows = (await self.status())["channels"]
+            active = [r["channel"] for r in rows if r["output_state"]]
+            if active != (channels if enabled else []):
+                raise InstrumentError(
+                    f"Unexpected channel output readback: active {active}, "
+                    f"expected {channels if enabled else []}"
+                )
             await self._check_error()
             return {"plan": plan, "master_enabled": enabled, "channels": rows}
         except BaseException as exc:

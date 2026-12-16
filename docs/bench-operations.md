@@ -15,6 +15,16 @@ Keep those clients under the same explicit bench handoff. For multi-instrument
 tests retain driver connections throughout the run, inside the existing session;
 do not release ownership between configuration and capture.
 
+An explicit handoff can cover the entire agreed procedure. Keep using it while
+the setup, scope of work and owner remain unchanged. Offline analysis, service
+status, packaging and isolated tests need no bench time. Recheck ownership
+before a live switch. Use the [shared dashboard](shared-server.md) to review
+shared jobs. A local controller can register the same idle, disconnected
+resource again with identical metadata and callbacks between phases. This does
+not replace an active owner or change its connection.
+
+For [supervised electronic load tests](supervised-load-tests.md), verify the shutdown path before applying power.
+
 For [Zero Pi HAT v0.1.0](zero-pi-hat.md), a persistent local owner holds the
 GPIO request across CLI/MCP calls. Client disconnect must not release a
 power-off hold. The board defaults on when its enable is released, so process

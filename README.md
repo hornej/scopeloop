@@ -4,8 +4,20 @@ Hardware development automation platform for LLM coding agents.
 
 ScopeLoop enables AI coding assistants like Claude Code to autonomously develop and debug embedded firmware by providing direct access to hardware tools, build systems, and measurement instruments.
 
+## Shared bench server (0.4)
+
+Use the [shared server](docs/shared-server.md) for a dedicated Linux instrument host.
+It serves a private dashboard and Streamable HTTP MCP over Tailscale. Named users
+can request reviewed captures, reserve resources, run a synthetic self-test and
+retrieve evidence from any authorized client. The host can optionally analyze
+selected text using its own OpenAI project. Local CLI and stdio MCP remain available.
+For repeated observations on an unchanged setup, the owner can approve a short
+[series of identical requests](docs/shared-server.md#repeat-an-observation).
+
 ## Bench workflows
 
+- [Portal Entryways Hub v2.0.1 dry relay pulses and CAN debugging](docs/portal-hub.md)
+- [i.MX 95 camera preview](docs/camera.md)
 - [Zero Pi HAT v0.1.0 shared-output control](docs/zero-pi-hat.md)
 - [Hantek 2000 USB scope, DMM and generator](docs/hantek.md)
 - [HMP4040 LAN setup, channel control and DC telemetry](docs/power-supply.md)

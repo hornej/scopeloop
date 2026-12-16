@@ -42,7 +42,19 @@ class OscilloscopeConfig(BaseModel):
     address: str | None = None  # IP address for network devices
     connection: str | None = None  # sigrok connection string
     expected_serial: str | None = None
+    discovery_subnet: str | None = None
+    timeout_seconds: float = Field(default=30, gt=0, le=300, allow_inf_nan=False)
     probes: dict[str, ProbeConfig] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_discovery(self):
+        if self.discovery_subnet:
+            from scopeloop.network_discovery import discovery_network
+
+            discovery_network(self.discovery_subnet)
+            if not self.expected_serial or not self.expected_serial.strip():
+                raise ValueError("discovery_subnet requires expected_serial")
+        return self
 
 
 class LogicChannelConfig(BaseModel):
@@ -210,6 +222,21 @@ class HantekConfig(BaseModel):
     scope_zero_reference: str | None = None
 
 
+class CameraConfig(BaseModel, extra="forbid"):
+    """One pinned SSH destination serving a fixed i.MX 95 preview command."""
+
+    type: Literal["imx95"]
+    host: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$")
+    ssh_config: Path
+
+    @field_validator("ssh_config")
+    @classmethod
+    def absolute_config(cls, path: Path) -> Path:
+        if not path.is_absolute():
+            raise ValueError("Use an absolute path to the private SSH configuration")
+        return path
+
+
 class InstrumentsConfig(BaseModel):
     """All instrument configurations."""
 
@@ -217,6 +244,7 @@ class InstrumentsConfig(BaseModel):
     hantek: HantekConfig | None = None
     power_supply: PowerSupplyConfig | None = None
     logic_analyzer: LogicAnalyzerConfig | None = None
+    camera: CameraConfig | None = None
 
 
 class FixtureConnectionConfig(BaseModel):

@@ -13,6 +13,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from scopeloop.instruments.siglent_scope import DEFAULT_TRIGGER_TIMEOUT, MAX_WAVEFORM_POINTS
 from scopeloop.saleae_labels import sha256
 
 
@@ -21,12 +22,12 @@ class ScopeRecipe(BaseModel):
     kind: Literal["noise_floor", "ripple", "load_step"]
     channel: str = "CH1"
     signal: str = Field(min_length=1)
-    points: int | None = Field(default=None, gt=1)
-    timeout: float = Field(default=10, gt=0, le=300)
+    points: int | None = Field(default=None, gt=1, le=MAX_WAVEFORM_POINTS)
+    timeout: float = Field(default=DEFAULT_TRIGGER_TIMEOUT, gt=0, le=300)
     probe: str = Field(min_length=1)
     connection: str = Field(min_length=1)
     ground: str = Field(min_length=1)
-    limitations: list[str]
+    limitations: list[str] = Field(default_factory=list)
     noise_floor_manifest: Path | None = None
     before_window: tuple[float, float] | None = None
     after_window: tuple[float, float] | None = None

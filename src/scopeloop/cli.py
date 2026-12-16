@@ -26,10 +26,12 @@ from scopeloop.hat_cli import app as hat_app
 from scopeloop.host import collect_host_status, format_bytes
 from scopeloop.instruments.base import InstrumentError
 from scopeloop.logic import LogicCaptureService, parse_metadata
+from scopeloop.portal_cli import app as portal_app
 from scopeloop.power_cli import app as power_app
 from scopeloop.safety import GuardrailType, SafetyConfig, SafetyGuardrails
 from scopeloop.scope import ScopeConfigError, create_scope_from_config, parse_si_value
 from scopeloop.session import SessionManager
+from scopeloop.supervise import app as supervise_app
 from scopeloop.thermocouple import app as thermocouple_app
 
 app = typer.Typer(
@@ -43,6 +45,8 @@ app.add_typer(power_app, name="power")
 app.add_typer(hat_app, name="hat")
 app.add_typer(hantek_app, name="hantek")
 app.add_typer(thermocouple_app, name="thermocouple")
+app.add_typer(portal_app, name="portal-hub")
+app.add_typer(supervise_app, name="supervise")
 
 
 def version_callback(value: bool) -> None:
@@ -317,6 +321,23 @@ def diagnose_device(
 
 scope_app = typer.Typer(help="Control the configured oscilloscope.")
 app.add_typer(scope_app, name="scope")
+
+
+@app.command("discover-instruments")
+def discover_instruments(
+    subnet: Annotated[str, typer.Argument(help="Explicit IPv4 LAN subnet, /24 or smaller.")],
+    port: Annotated[int, typer.Option("--port")] = 5025,
+    timeout: Annotated[float, typer.Option("--timeout")] = 0.6,
+) -> None:
+    """Find DHCP-addressed SCPI instruments with read-only identity queries."""
+    from scopeloop.network_discovery import discover_scpi
+
+    try:
+        endpoints = asyncio.run(discover_scpi(subnet, port, timeout=timeout))
+        console.print_json(json.dumps([endpoint.to_dict() for endpoint in endpoints]))
+    except ValueError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(1) from exc
 
 
 def _load_configured_scope(config_path: Path | None):

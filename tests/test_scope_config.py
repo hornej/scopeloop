@@ -23,6 +23,9 @@ def test_create_scope_from_direct_siglent_config():
 
     assert scope.address == "192.0.2.100"
     assert scope.port == 5025
+    assert scope.timeout == 30
+    config.instruments.oscilloscope.timeout_seconds = 4.5
+    assert create_scope_from_config(config).timeout == 4.5
 
 
 def test_create_scope_from_sigrok_tcp_raw_config():

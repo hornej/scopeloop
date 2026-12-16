@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scopeloop"
-version = "0.3.0"
+version = "0.4.4"
 description = "Hardware development automation platform for LLM coding agents"
 readme = "README.md"
 license = "MIT"
@@ -26,7 +26,7 @@ classifiers = [
 
 dependencies = [
     # Control Plane
-    "mcp>=1.0.0,<2",
+    "mcp>=1.30,<2",
     "aiofiles>=24.1.0",
     "pyserial-asyncio>=0.6",
 
@@ -54,6 +54,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+server = ["openai>=3.67,<4"]
 zero-pi-hat = [
     "gpiod>=2.2,<3; sys_platform == 'linux'",
 ]
@@ -77,6 +78,7 @@ all-instruments = [
 ]
 
 [project.scripts]
+scopeloop-server = "scopeloop.shared.web:main"
 scopeloop = "scopeloop.cli:app"
 
 [tool.hatch.build.targets.wheel]
