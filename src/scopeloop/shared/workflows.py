@@ -143,7 +143,7 @@ class Workflows:
                 args = dict(params)
                 action = args.pop("action", None)
                 if not isinstance(action, str) or action not in ACTIONS:
-                    raise RequestError("Choose status, pulse, listen or send")
+                    raise RequestError("Choose status, pulse, listen, bus_read or send")
                 return {"action": action, **ACTIONS[action].model_validate(args).model_dump()}
             if kind == "analyze":
                 analysis = Analysis.model_validate(params)

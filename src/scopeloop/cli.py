@@ -31,6 +31,7 @@ from scopeloop.power_cli import app as power_app
 from scopeloop.safety import GuardrailType, SafetyConfig, SafetyGuardrails
 from scopeloop.scope import ScopeConfigError, create_scope_from_config, parse_si_value
 from scopeloop.session import SessionManager
+from scopeloop.supervise import app as supervise_app
 from scopeloop.thermocouple import app as thermocouple_app
 
 app = typer.Typer(
@@ -45,6 +46,7 @@ app.add_typer(hat_app, name="hat")
 app.add_typer(hantek_app, name="hantek")
 app.add_typer(thermocouple_app, name="thermocouple")
 app.add_typer(portal_app, name="portal-hub")
+app.add_typer(supervise_app, name="supervise")
 
 
 def version_callback(value: bool) -> None:

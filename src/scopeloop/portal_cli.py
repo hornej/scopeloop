@@ -47,6 +47,12 @@ def pulse(channel: int, duration_ms: int, idle: bool = False, confirm: bool = Fa
 
 
 @app.command()
+def bus_read(idle: bool = False):
+    """Consume up to 32 frames from an existing SLH1 CAN stream. Never opens the bus."""
+    _run("bus_read", idle)
+
+
+@app.command()
 def listen(
     bitrate: int,
     duration_ms: int = 1000,

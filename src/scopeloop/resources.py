@@ -78,6 +78,12 @@ class HostLease:
         self.path = root.expanduser() / (hashlib.sha256(key.encode()).hexdigest() + ".lock")
         self._file = None
 
+    def worker_descriptor(self) -> tuple[str, int]:
+        """Share a held flock with a single supervised child via Popen(pass_fds=...)."""
+        if os.name != "posix" or self._file is None:
+            raise ResourceError("A worker requires an acquired POSIX lease")
+        return "SCOPELOOP_LEASE_" + self.path.stem, self._file.fileno()
+
     def acquire(self):
         if self._file is not None:
             return
@@ -96,6 +102,22 @@ class HostLease:
             else:
                 import fcntl
 
+                # A supervised worker may borrow the parent's open file description
+                # once. Still take the real flock and verify the exact lock inode.
+                # Closing this copy leaves the supervisor's lock held through shutdown.
+                inherited = os.environ.pop("SCOPELOOP_LEASE_" + self.path.stem, None)
+                if inherited is not None:
+                    if not inherited.isdecimal() or int(inherited) <= 2:
+                        raise OSError("Invalid inherited lease descriptor")
+                    fd = int(inherited)
+                    if not os.path.sameopenfile(fd, handle.fileno()):
+                        raise OSError("Inherited lease does not match resource")
+                    os.set_inheritable(fd, False)
+                    handle.close()
+                    handle = os.fdopen(fd, "r+b")
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._file = handle
+                    return
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             handle.close()

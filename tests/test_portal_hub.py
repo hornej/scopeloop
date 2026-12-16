@@ -40,11 +40,12 @@ class CDC:
 
     def write(self, packet):
         assert not self.closed
-        magic, token, command = packet.decode().removesuffix("\n").split(" ", 2)
-        assert magic == "SLH1" and len(token) == 16
-        self.writes.append(command)
-        for line in self.lines[command]:
-            self.pending += f"SLH1 {token} {line}\n".encode()
+        for request in packet.decode().splitlines():
+            magic, token, command = request.split(" ", 2)
+            assert magic == "SLH1" and len(token) == 16
+            self.writes.append(command)
+            for line in self.lines[command]:
+                self.pending += f"SLH1 {token} {line}\n".encode()
         return len(packet)
 
     @property
@@ -119,6 +120,21 @@ async def test_idle_bus_has_complete_zero_frame_window(setup):
     cdc.lines["RX 250000 2000000 1000 128"] = ["END 0 0 0"]
     result = await run(config, hub.Listen(bitrate=250000))
     assert result["frames"] == [] and not result["limit_reached"]
+    assert cdc.writes == ["INFO", "RX 250000 2000000 1000 128", "INFO"]
+
+
+def test_bus_read_cli_consumes_existing_stream_only(setup):
+    _, cdc, _ = setup
+    cdc.lines["BUS_READ"] = ["FRAME 601 201 0 1 FF", "END 1 0 0"]
+    runner = CliRunner()
+    assert runner.invoke(app, ["portal-hub", "bus-read"]).exit_code
+    assert not cdc.writes
+    result = runner.invoke(app, ["portal-hub", "bus-read", "--idle"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert cdc.writes == ["BUS_READ", "INFO"]
+    assert data["frame_count"] == 1 and data["frames"][0]["can_id"] == 201
+    assert validate_bundle(Path(data["bundle"]))["action"] == "bus_read"
 
 
 @pytest.mark.parametrize(

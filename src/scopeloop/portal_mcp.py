@@ -32,6 +32,7 @@ TOOLS = [
         annotations=ToolAnnotations(readOnlyHint=True),
     ),
     _tool("status", "Check Portal Hub v2.0.1 firmware and driver readiness over USB."),
+    _tool("bus_read", "Consume one batch from an existing Portal CAN stream. No CAN transmit."),
     _tool("pulse", "With explicit authorization, pulse a dry output. No contact measurement."),
     _tool("listen", "Capture Classic CAN and CAN FD in listen-only mode. Rates in bit/s."),
     _tool("send", "With explicit authorization, transmit a CAN frame. Hex data, rates in bit/s."),

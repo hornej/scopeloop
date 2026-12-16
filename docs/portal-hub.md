@@ -62,10 +62,35 @@ or mismatched acknowledgement the outcome may be unknown. Inspect the setup
 before another command.
 
 The local stdio MCP tools use the prefix `scopeloop_portal_hub_` and suffixes
-`discover`, `status`, `listen`, `pulse` and `send`. Use `idle: true` on all
+`discover`, `status`, `listen`, `bus_read`, `pulse` and `send`. Use `idle: true` on all
 except discovery and `confirm: true` for pulse or send. MCP uses integer IDs.
 A USB serial device lease spans firmware identification, command, response and
 evidence storage. The host requires a matching token for each response.
+
+## Reading an existing stream
+
+On streaming firmware, the owner of an already open CAN stream can use
+`link.read_batch()` inside the existing serial lease. This drains up to 32
+frames. It accepts both standard and extended IDs. Apply product-specific
+filters in the caller. For a handed-over, idle port with an open stream,
+`scopeloop portal-hub bus-read --idle` does the same. It consumes queued
+frames and leaves the current bus mode alone. It never starts a controller,
+changes its ACK behavior, pulses a relay or requests CAN transmission.
+Firmware without an open stream can return an error. Use `listen` for a
+new listen-only window.
+
+ScopeLoop queues `BUS_READ` and an independently tagged `INFO` in one
+write under 64 bytes. The status response follows the batch even when
+the batch ends on a USB packet boundary. The driver validates both
+responses under one deadline before returning any frames. It rejects
+wrong order, stale tokens, mismatched counts or identity, FIFO loss,
+overruns and leftover buffered bytes. A failed batch can already have
+consumed frames. Preserve the raw capture, end the exchange and inspect
+the stream before proceeding. There is no automatic retry.
+
+The listen-only `RX` path also queues a tagged `INFO` after its request.
+It retains the existing drop and overrun counters for analysis. These
+longer commands can span more than one USB packet.
 
 ## Reading a capture
 
